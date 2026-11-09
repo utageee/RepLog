@@ -1,0 +1,136 @@
+/* =========================================================
+   storage.js ― データ保存の担当
+   ---------------------------------------------------------
+   画面（app.js）はここにある関数だけを使ってデータを読み書きします。
+   将来クラウド保存に移行するときは、このファイルの中身だけを
+   書き換えればよいようにしています。
+
+   どの関数も Promise を返します（async 関数）。
+   今は localStorage なので一瞬で終わりますが、クラウドだと
+   通信に時間がかかるため、最初から「待つ」前提の形にしています。
+
+   保存するデータの形:
+   {
+     version: 1,
+     workouts: [
+       {
+         id: "lq3x9a-4f2k",
+         date: "2026-11-09",
+         exercises: [
+           { name: "ベンチプレス", sets: [ { weight: 60, reps: 10 }, ... ] }
+         ],
+         createdAt: "2026-11-09T05:00:00.000Z"
+       }
+     ]
+   }
+   ========================================================= */
+(function (global) {
+  'use strict';
+
+  var STORAGE_KEY = 'replog.data.v1';
+  var DATA_VERSION = 1;
+
+  function createEmptyData() {
+    return { version: DATA_VERSION, workouts: [] };
+  }
+
+  // localStorage からデータ全体を読み込む
+  function readData() {
+    var raw = global.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return createEmptyData();
+    }
+    try {
+      var data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.workouts)) {
+        throw new Error('データの形式が正しくありません');
+      }
+      return data;
+    } catch (error) {
+      // 壊れたデータは消さずに別の場所へ退避してから、空の状態で始める
+      global.localStorage.setItem(STORAGE_KEY + '.broken.' + Date.now(), raw);
+      console.error('保存データを読み込めませんでした。退避しました。', error);
+      return createEmptyData();
+    }
+  }
+
+  // データ全体を localStorage に書き込む
+  function writeData(data) {
+    global.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }
+
+  // 重複しにくいIDを作る（時刻 + ランダム文字）
+  function createId() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  // 新しい順（日付の新しい順 → 同じ日なら作成が新しい順）に並べる
+  function sortNewestFirst(workouts) {
+    return workouts.slice().sort(function (a, b) {
+      if (a.date !== b.date) {
+        return a.date < b.date ? 1 : -1;
+      }
+      return a.createdAt < b.createdAt ? 1 : -1;
+    });
+  }
+
+  // 呼び出し側が戻り値を書き換えても保存データに影響しないようコピーを返す
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  var RepLogStorage = {
+    /** 保存済みトレーニングを新しい順で全件取得 */
+    getWorkouts: async function () {
+      return clone(sortNewestFirst(readData().workouts));
+    },
+
+    /**
+     * 1日分のトレーニングを保存
+     * @param {{date: string, exercises: Array}} workout
+     * @returns 保存されたトレーニング（id・作成日時つき）
+     */
+    addWorkout: async function (workout) {
+      if (!workout || !/^\d{4}-\d{2}-\d{2}$/.test(workout.date)) {
+        throw new Error('日付が正しくありません');
+      }
+      if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
+        throw new Error('種目がありません');
+      }
+      var data = readData();
+      var saved = {
+        id: createId(),
+        date: workout.date,
+        exercises: clone(workout.exercises),
+        createdAt: new Date().toISOString()
+      };
+      data.workouts.push(saved);
+      writeData(data);
+      return clone(saved);
+    },
+
+    /** IDを指定してトレーニングを削除 */
+    deleteWorkout: async function (id) {
+      var data = readData();
+      var before = data.workouts.length;
+      data.workouts = data.workouts.filter(function (w) {
+        return w.id !== id;
+      });
+      writeData(data);
+      return data.workouts.length < before; // 削除できたら true
+    },
+
+    /** エクスポート用にデータ全体を取得 */
+    exportData: async function () {
+      var data = readData();
+      return {
+        app: 'RepLog',
+        version: data.version,
+        exportedAt: new Date().toISOString(),
+        workouts: sortNewestFirst(data.workouts)
+      };
+    }
+  };
+
+  global.RepLogStorage = RepLogStorage;
+})(typeof window !== 'undefined' ? window : globalThis);

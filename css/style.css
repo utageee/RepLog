@@ -1,0 +1,347 @@
+/* =========================================================
+   RepLog スタイル
+   黒・白・グレー基調 / スマホ優先 / 大きなボタン
+   ========================================================= */
+
+:root {
+  --color-black: #111111;
+  --color-white: #ffffff;
+  --color-bg: #f2f2f2;
+  --color-card: #ffffff;
+  --color-gray-100: #e9e9e9;
+  --color-gray-300: #cccccc;
+  --color-gray-500: #888888;
+  --color-gray-700: #444444;
+  --radius: 12px;
+  --tap-size: 56px;     /* 押しやすいボタンの高さ */
+  --nav-height: 64px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-black);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---------- ヘッダー ---------- */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--color-black);
+  color: var(--color-white);
+  padding: 12px 16px;
+  padding-top: calc(12px + env(safe-area-inset-top));
+}
+
+.app-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- メイン ---------- */
+.app-main {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 16px;
+  /* 下部タブに隠れないように余白を確保 */
+  padding-bottom: calc(var(--nav-height) + 32px + env(safe-area-inset-bottom));
+}
+
+.view > * + * {
+  margin-top: 16px;
+}
+
+/* ---------- 入力欄 ---------- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-gray-700);
+}
+
+.input-large {
+  width: 100%;
+  min-height: var(--tap-size);
+  padding: 0 14px;
+  font-size: 18px; /* 16px以上にするとiPhoneで自動ズームしない */
+  color: var(--color-black);
+  background: var(--color-white);
+  border: 2px solid var(--color-gray-300);
+  border-radius: var(--radius);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+select.input-large {
+  /* セレクトの右側に▼を表示 */
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-gray-700) 50%),
+    linear-gradient(135deg, var(--color-gray-700) 50%, transparent 50%);
+  background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  padding-right: 40px;
+}
+
+.input-large:focus,
+.set-input:focus {
+  outline: none;
+  border-color: var(--color-black);
+}
+
+/* ---------- ボタン ---------- */
+.btn {
+  min-height: var(--tap-size);
+  padding: 0 16px;
+  font-size: 17px;
+  font-weight: 700;
+  border-radius: var(--radius);
+  border: 2px solid var(--color-black);
+  cursor: pointer;
+  touch-action: manipulation; /* ダブルタップズームを防ぐ */
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn-block {
+  display: block;
+  width: 100%;
+}
+
+.btn-primary {
+  background: var(--color-black);
+  color: var(--color-white);
+}
+
+.btn-secondary {
+  background: var(--color-white);
+  color: var(--color-black);
+}
+
+.btn-save {
+  min-height: 64px;
+  font-size: 19px;
+  margin-top: 24px !important;
+}
+
+.btn-small {
+  min-height: 44px;
+  font-size: 14px;
+  padding: 0 12px;
+  border-width: 1px;
+  border-color: var(--color-gray-500);
+  background: var(--color-white);
+  color: var(--color-gray-700);
+}
+
+/* ---------- 種目カード ---------- */
+.exercise-card,
+.history-card {
+  background: var(--color-card);
+  border-radius: var(--radius);
+  border: 1px solid var(--color-gray-300);
+  padding: 16px;
+}
+
+.exercise-card + .exercise-card,
+.history-card + .history-card {
+  margin-top: 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  word-break: break-all;
+}
+
+/* セットの行：番号 / 重量 / 回数 / 削除 */
+.set-grid {
+  display: grid;
+  grid-template-columns: 40px 1fr 1fr 48px;
+  gap: 8px;
+  align-items: center;
+}
+
+.set-header {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-gray-500);
+  margin-bottom: 6px;
+}
+
+.set-row + .set-row {
+  margin-top: 8px;
+}
+
+.set-no {
+  text-align: center;
+  font-weight: 800;
+  font-size: 18px;
+}
+
+.set-input {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 8px;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  border: 2px solid var(--color-gray-300);
+  border-radius: 10px;
+  background: var(--color-white);
+  color: var(--color-black);
+}
+
+.set-remove-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 22px;
+  line-height: 1;
+  border: none;
+  border-radius: 10px;
+  background: var(--color-gray-100);
+  color: var(--color-gray-700);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.add-set-btn {
+  margin-top: 12px;
+}
+
+/* ---------- 履歴 ---------- */
+.history-date {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.history-summary {
+  font-size: 13px;
+  color: var(--color-gray-500);
+}
+
+.history-exercise + .history-exercise {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-gray-100);
+}
+
+.history-exercise-name {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.history-sets {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  color: var(--color-gray-700);
+}
+
+.history-sets li {
+  font-size: 15px;
+}
+
+.empty-message {
+  text-align: center;
+  color: var(--color-gray-500);
+  padding: 24px 8px;
+  margin: 0;
+}
+
+/* ---------- 下部タブ ---------- */
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  background: var(--color-black);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.nav-btn {
+  flex: 1;
+  height: var(--nav-height);
+  font-size: 17px;
+  font-weight: 700;
+  background: transparent;
+  color: var(--color-gray-500);
+  border: none;
+  border-top: 4px solid transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.nav-btn.is-active {
+  color: var(--color-white);
+  border-top-color: var(--color-white);
+}
+
+/* ---------- トースト（短いお知らせ） ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--nav-height) + 16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%) translateY(20px);
+  max-width: calc(100% - 32px);
+  padding: 12px 20px;
+  background: var(--color-gray-700);
+  color: var(--color-white);
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 700;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 30;
+}
+
+.toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.toast.is-error {
+  background: var(--color-black);
+  border: 2px solid var(--color-white);
+}

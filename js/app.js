@@ -1,0 +1,475 @@
+/* =========================================================
+   app.js ― 画面の担当
+   ---------------------------------------------------------
+   ・入力フォームの表示と操作（種目追加、セット追加・削除）
+   ・履歴の一覧表示
+   ・JSONエクスポート
+   データの保存・読み込みは必ず RepLogStorage（storage.js）経由で行い、
+   localStorage を直接さわらないようにしています。
+   ========================================================= */
+(function () {
+  'use strict';
+
+  var storage = window.RepLogStorage;
+
+  // 選択できる種目（ここに追加すれば選択肢が増えます）
+  var EXERCISES = [
+    'ベンチプレス',
+    '懸垂',
+    'レッグプレス',
+    'ラットプルダウン',
+    'プリチャーカール',
+    'スクワット',
+    'デッドリフト',
+    'ショルダープレス'
+  ];
+  var CUSTOM_OPTION_VALUE = '__custom__';
+
+  // ---------- 画面の要素 ----------
+  var dateInput = document.getElementById('date-input');
+  var exerciseSelect = document.getElementById('exercise-select');
+  var customExerciseInput = document.getElementById('custom-exercise-input');
+  var addExerciseBtn = document.getElementById('add-exercise-btn');
+  var exerciseList = document.getElementById('exercise-list');
+  var emptyDraftMessage = document.getElementById('empty-draft-message');
+  var saveBtn = document.getElementById('save-btn');
+  var exportBtn = document.getElementById('export-btn');
+  var historyList = document.getElementById('history-list');
+  var emptyHistoryMessage = document.getElementById('empty-history-message');
+  var navButtons = document.querySelectorAll('.nav-btn');
+  var toast = document.getElementById('toast');
+
+  // ---------- 入力中のデータ（まだ保存していないもの） ----------
+  // exercises: [{ name: 'ベンチプレス', sets: [{ weight: '60', reps: '10' }] }]
+  // 入力欄の値は文字列のまま持ち、保存するときに数値へ変換します。
+  var draft = { exercises: [] };
+
+  // =========================================================
+  // 小さな便利関数
+  // =========================================================
+
+  // 端末の現地時間で今日の日付を "YYYY-MM-DD" にする
+  // （toISOString() は世界標準時になり、日本の朝9時前は前日になってしまうため使わない）
+  function todayString() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  // "2026-11-09" → "2026年11月9日（月）"
+  function formatDateJa(dateString) {
+    var parts = dateString.split('-').map(Number);
+    var d = new Date(parts[0], parts[1] - 1, parts[2]);
+    var weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    return parts[0] + '年' + parts[1] + '月' + parts[2] + '日（' + weekdays[d.getDay()] + '）';
+  }
+
+  // 要素を作る関数。textContent を使うので、入力文字がHTMLとして解釈されない（安全）
+  function el(tag, options, children) {
+    var node = document.createElement(tag);
+    options = options || {};
+    if (options.className) node.className = options.className;
+    if (options.text !== undefined) node.textContent = options.text;
+    if (options.attrs) {
+      Object.keys(options.attrs).forEach(function (key) {
+        node.setAttribute(key, options.attrs[key]);
+      });
+    }
+    (children || []).forEach(function (child) {
+      node.appendChild(child);
+    });
+    return node;
+  }
+
+  var toastTimer = null;
+  function showToast(message, isError) {
+    toast.textContent = message;
+    toast.classList.toggle('is-error', !!isError);
+    toast.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toast.classList.remove('is-visible');
+    }, 2500);
+  }
+
+  // =========================================================
+  // 記録画面
+  // =========================================================
+
+  function setupExerciseSelect() {
+    EXERCISES.forEach(function (name) {
+      exerciseSelect.appendChild(el('option', { text: name, attrs: { value: name } }));
+    });
+    exerciseSelect.appendChild(
+      el('option', { text: '＋ その他（自分で入力）', attrs: { value: CUSTOM_OPTION_VALUE } })
+    );
+  }
+
+  // 入力中の種目一覧を描き直す
+  function renderDraft() {
+    exerciseList.innerHTML = '';
+    emptyDraftMessage.hidden = draft.exercises.length > 0;
+
+    draft.exercises.forEach(function (exercise, exIndex) {
+      var card = el('div', { className: 'exercise-card', attrs: { 'data-ex-index': exIndex } });
+
+      card.appendChild(
+        el('div', { className: 'card-head' }, [
+          el('h2', { className: 'card-title', text: exercise.name }),
+          el('button', {
+            className: 'btn btn-small',
+            text: '種目を削除',
+            attrs: { type: 'button', 'data-action': 'remove-exercise' }
+          })
+        ])
+      );
+
+      if (exercise.sets.length > 0) {
+        card.appendChild(
+          el('div', { className: 'set-grid set-header' }, [
+            el('span', { text: 'セット', attrs: { style: 'text-align:center' } }),
+            el('span', { text: '重量 (kg)', attrs: { style: 'text-align:center' } }),
+            el('span', { text: '回数', attrs: { style: 'text-align:center' } }),
+            el('span')
+          ])
+        );
+      }
+
+      exercise.sets.forEach(function (set, setIndex) {
+        var weightInput = el('input', {
+          className: 'set-input',
+          attrs: {
+            type: 'number',
+            inputmode: 'decimal',
+            min: '0',
+            step: '0.5',
+            placeholder: '0',
+            'data-field': 'weight',
+            'aria-label': exercise.name + ' ' + (setIndex + 1) + 'セット目の重量'
+          }
+        });
+        weightInput.value = set.weight;
+
+        var repsInput = el('input', {
+          className: 'set-input',
+          attrs: {
+            type: 'number',
+            inputmode: 'numeric',
+            min: '0',
+            step: '1',
+            placeholder: '0',
+            'data-field': 'reps',
+            'aria-label': exercise.name + ' ' + (setIndex + 1) + 'セット目の回数'
+          }
+        });
+        repsInput.value = set.reps;
+
+        card.appendChild(
+          el('div', { className: 'set-grid set-row', attrs: { 'data-set-index': setIndex } }, [
+            el('span', { className: 'set-no', text: String(setIndex + 1) }),
+            weightInput,
+            repsInput,
+            el('button', {
+              className: 'set-remove-btn',
+              text: '×',
+              attrs: {
+                type: 'button',
+                'data-action': 'remove-set',
+                'aria-label': (setIndex + 1) + 'セット目を削除'
+              }
+            })
+          ])
+        );
+      });
+
+      card.appendChild(
+        el('button', {
+          className: 'btn btn-secondary btn-block add-set-btn',
+          text: '＋ セット追加',
+          attrs: { type: 'button', 'data-action': 'add-set' }
+        })
+      );
+
+      exerciseList.appendChild(card);
+    });
+  }
+
+  function handleExerciseSelectChange() {
+    var isCustom = exerciseSelect.value === CUSTOM_OPTION_VALUE;
+    customExerciseInput.hidden = !isCustom;
+    if (isCustom) customExerciseInput.focus();
+  }
+
+  function handleAddExercise() {
+    var name = exerciseSelect.value;
+    if (name === CUSTOM_OPTION_VALUE) {
+      name = customExerciseInput.value.trim();
+      if (!name) {
+        showToast('種目名を入力してください', true);
+        customExerciseInput.focus();
+        return;
+      }
+      customExerciseInput.value = '';
+    }
+    draft.exercises.push({ name: name, sets: [{ weight: '', reps: '' }] });
+    renderDraft();
+    // 追加した種目の1セット目の重量欄へスクロール
+    var cards = exerciseList.querySelectorAll('.exercise-card');
+    var lastCard = cards[cards.length - 1];
+    if (lastCard) lastCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // 種目カード内のボタン（セット追加・削除、種目削除）をまとめて処理
+  function handleExerciseListClick(event) {
+    var button = event.target.closest('button[data-action]');
+    if (!button) return;
+    var card = button.closest('.exercise-card');
+    var exIndex = Number(card.getAttribute('data-ex-index'));
+    var exercise = draft.exercises[exIndex];
+    var action = button.getAttribute('data-action');
+
+    if (action === 'add-set') {
+      // 前のセットの値をコピーしておくと、同じ重量で続けるとき入力が楽
+      var last = exercise.sets[exercise.sets.length - 1];
+      exercise.sets.push(last ? { weight: last.weight, reps: last.reps } : { weight: '', reps: '' });
+      renderDraft();
+    } else if (action === 'remove-set') {
+      var setIndex = Number(button.closest('.set-row').getAttribute('data-set-index'));
+      exercise.sets.splice(setIndex, 1);
+      renderDraft();
+    } else if (action === 'remove-exercise') {
+      if (confirm('「' + exercise.name + '」を削除しますか？')) {
+        draft.exercises.splice(exIndex, 1);
+        renderDraft();
+      }
+    }
+  }
+
+  // 重量・回数の入力を draft に反映
+  function handleExerciseListInput(event) {
+    var input = event.target;
+    var field = input.getAttribute('data-field');
+    if (!field) return;
+    var exIndex = Number(input.closest('.exercise-card').getAttribute('data-ex-index'));
+    var setIndex = Number(input.closest('.set-row').getAttribute('data-set-index'));
+    draft.exercises[exIndex].sets[setIndex][field] = input.value;
+  }
+
+  // 入力内容をチェックして、保存用のデータに変換する
+  // 戻り値: { ok: true, exercises } または { ok: false, message }
+  function buildWorkoutFromDraft() {
+    var exercises = [];
+
+    for (var i = 0; i < draft.exercises.length; i++) {
+      var exercise = draft.exercises[i];
+      var sets = [];
+
+      for (var j = 0; j < exercise.sets.length; j++) {
+        var weightText = String(exercise.sets[j].weight).trim();
+        var repsText = String(exercise.sets[j].reps).trim();
+
+        // 重量も回数も空のセットは無視する
+        if (weightText === '' && repsText === '') continue;
+
+        var label = exercise.name + 'の' + (j + 1) + 'セット目';
+        var weight = weightText === '' ? 0 : Number(weightText); // 空なら0（自重）
+        var reps = Number(repsText);
+
+        if (repsText === '') return { ok: false, message: label + 'の回数を入力してください' };
+        if (!Number.isFinite(weight) || weight < 0) return { ok: false, message: label + 'の重量が正しくありません' };
+        if (!Number.isInteger(reps) || reps <= 0) return { ok: false, message: label + 'の回数は1以上の整数にしてください' };
+
+        sets.push({ weight: weight, reps: reps });
+      }
+
+      if (sets.length > 0) exercises.push({ name: exercise.name, sets: sets });
+    }
+
+    if (exercises.length === 0) {
+      return { ok: false, message: '回数を入力したセットがありません' };
+    }
+    return { ok: true, exercises: exercises };
+  }
+
+  async function handleSave() {
+    if (!dateInput.value) {
+      showToast('日付を選んでください', true);
+      return;
+    }
+    var result = buildWorkoutFromDraft();
+    if (!result.ok) {
+      showToast(result.message, true);
+      return;
+    }
+
+    saveBtn.disabled = true;
+    try {
+      await storage.addWorkout({ date: dateInput.value, exercises: result.exercises });
+      draft = { exercises: [] };
+      renderDraft();
+      showToast('保存しました');
+      await showView('history');
+    } catch (error) {
+      console.error(error);
+      showToast('保存に失敗しました：' + error.message, true);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  }
+
+  // =========================================================
+  // 履歴画面
+  // =========================================================
+
+  function formatSet(set, index) {
+    var weightText = set.weight === 0 ? '自重' : set.weight + 'kg';
+    return (index + 1) + 'セット目：' + weightText + ' × ' + set.reps + '回';
+  }
+
+  async function renderHistory() {
+    historyList.innerHTML = '';
+    var workouts;
+    try {
+      workouts = await storage.getWorkouts();
+    } catch (error) {
+      console.error(error);
+      showToast('履歴の読み込みに失敗しました', true);
+      return;
+    }
+
+    emptyHistoryMessage.hidden = workouts.length > 0;
+
+    workouts.forEach(function (workout) {
+      var totalSets = workout.exercises.reduce(function (sum, ex) {
+        return sum + ex.sets.length;
+      }, 0);
+
+      var card = el('article', { className: 'history-card' }, [
+        el('div', { className: 'card-head' }, [
+          el('div', {}, [
+            el('h2', { className: 'history-date', text: formatDateJa(workout.date) }),
+            el('div', {
+              className: 'history-summary',
+              text: workout.exercises.length + '種目 / 合計' + totalSets + 'セット'
+            })
+          ]),
+          el('button', {
+            className: 'btn btn-small',
+            text: '削除',
+            attrs: { type: 'button', 'data-action': 'delete-workout', 'data-id': workout.id }
+          })
+        ])
+      ]);
+
+      workout.exercises.forEach(function (exercise) {
+        card.appendChild(
+          el('div', { className: 'history-exercise' }, [
+            el('h3', { className: 'history-exercise-name', text: exercise.name }),
+            el(
+              'ul',
+              { className: 'history-sets' },
+              exercise.sets.map(function (set, i) {
+                return el('li', { text: formatSet(set, i) });
+              })
+            )
+          ])
+        );
+      });
+
+      historyList.appendChild(card);
+    });
+  }
+
+  async function handleHistoryClick(event) {
+    var button = event.target.closest('button[data-action="delete-workout"]');
+    if (!button) return;
+    if (!confirm('この日の記録を削除しますか？\n（元に戻せません）')) return;
+    try {
+      await storage.deleteWorkout(button.getAttribute('data-id'));
+      showToast('削除しました');
+      await renderHistory();
+    } catch (error) {
+      console.error(error);
+      showToast('削除に失敗しました', true);
+    }
+  }
+
+  // JSONファイルとしてダウンロードさせる
+  async function handleExport() {
+    try {
+      var data = await storage.exportData();
+      if (data.workouts.length === 0) {
+        showToast('エクスポートする記録がありません', true);
+        return;
+      }
+      var json = JSON.stringify(data, null, 2);
+      var blob = new Blob([json], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = 'replog-' + todayString() + '.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 1000);
+      showToast(data.workouts.length + '件の記録をエクスポートしました');
+    } catch (error) {
+      console.error(error);
+      showToast('エクスポートに失敗しました', true);
+    }
+  }
+
+  // =========================================================
+  // 画面切り替え
+  // =========================================================
+
+  async function showView(viewName) {
+    document.getElementById('view-record').hidden = viewName !== 'record';
+    document.getElementById('view-history').hidden = viewName !== 'history';
+    navButtons.forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.getAttribute('data-view') === viewName);
+    });
+    window.scrollTo(0, 0);
+    if (viewName === 'history') {
+      await renderHistory();
+    }
+  }
+
+  // =========================================================
+  // 起動時の処理
+  // =========================================================
+
+  function init() {
+    dateInput.value = todayString();
+    setupExerciseSelect();
+    renderDraft();
+
+    exerciseSelect.addEventListener('change', handleExerciseSelectChange);
+    addExerciseBtn.addEventListener('click', handleAddExercise);
+    exerciseList.addEventListener('click', handleExerciseListClick);
+    exerciseList.addEventListener('input', handleExerciseListInput);
+    saveBtn.addEventListener('click', handleSave);
+    historyList.addEventListener('click', handleHistoryClick);
+    exportBtn.addEventListener('click', handleExport);
+    navButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        showView(btn.getAttribute('data-view'));
+      });
+    });
+
+    // 保存前の入力があるままページを閉じようとしたら確認する
+    window.addEventListener('beforeunload', function (event) {
+      if (draft.exercises.length > 0) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+  }
+
+  init();
+})();
