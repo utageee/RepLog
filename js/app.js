@@ -44,6 +44,27 @@
   var copyPreviousBtn = document.getElementById('copy-previous-btn');
   var noPreviousMessage = document.getElementById('no-previous-message');
 
+  // 分析画面の要素
+  var analytics = window.RepLogAnalytics;
+  var analysisControls = document.getElementById('analysis-controls');
+  var analysisExerciseSelect = document.getElementById('analysis-exercise-select');
+  var metricButtons = document.querySelectorAll('.segmented-btn[data-metric]');
+  var analysisWeightField = document.getElementById('analysis-weight-field');
+  var analysisWeightSelect = document.getElementById('analysis-weight-select');
+  var analysisMessage = document.getElementById('analysis-message');
+  var analysisResult = document.getElementById('analysis-result');
+  var chartTitle = document.getElementById('chart-title');
+  var chartCanvas = document.getElementById('analysis-chart');
+  var chartNote = document.getElementById('chart-note');
+  var analysisValueHeader = document.getElementById('analysis-value-header');
+  var analysisTableBody = document.getElementById('analysis-table-body');
+
+  // ---------- 分析画面の選択状態 ----------
+  // weight: undefined = 種目に合わせて自動で選ぶ / null = すべての重量 / 数値 = その重量
+  var analysisState = { exercise: null, metric: 'maxWeight', weight: undefined };
+  var ALL_WEIGHTS_VALUE = 'all';
+  var chartInstance = null; // 今表示している Chart.js のグラフ
+
   // ---------- 今表示している「前回の記録」 ----------
   // { name: 種目名, beforeDate: 探したときの日付, date: 前回の日付, sets: [...] } または null
   var previousRecord = null;
@@ -508,12 +529,219 @@
   }
 
   // =========================================================
+  // 分析画面（集計は analytics.js、ここでは表示だけを担当）
+  // =========================================================
+
+  function formatWeightLabel(weight) {
+    return weight === 0 ? '自重（0kg）' : weight + 'kg';
+  }
+
+  // グラフ・表に出す値の文字
+  function formatMetricValue(value, metric) {
+    if (metric === 'maxWeight') return formatWeightLabel(value);
+    if (metric === 'maxReps') return value + '回';
+    return value.toLocaleString('ja-JP') + 'kg';
+  }
+
+  // グラフの横軸用の短い日付（年をまたぐ記録があるときは年も付ける）
+  function formatDateShort(dateString, withYear) {
+    var parts = dateString.split('-').map(Number);
+    return (withYear ? parts[0] + '/' : '') + parts[1] + '/' + parts[2];
+  }
+
+  function setSelectOptions(select, options) {
+    select.innerHTML = '';
+    options.forEach(function (option) {
+      select.appendChild(el('option', { text: option.text, attrs: { value: option.value } }));
+    });
+  }
+
+  function showAnalysisMessage(message) {
+    analysisMessage.textContent = message;
+    analysisMessage.hidden = false;
+    analysisResult.hidden = true;
+  }
+
+  async function renderAnalysis() {
+    var workouts;
+    try {
+      workouts = await storage.getWorkouts();
+    } catch (error) {
+      console.error(error);
+      showToast('記録の読み込みに失敗しました', true);
+      return;
+    }
+
+    // --- 種目の選択肢（記録がある種目だけ） ---
+    var names = analytics.getExerciseNames(workouts);
+    if (names.length === 0) {
+      analysisControls.hidden = true;
+      showAnalysisMessage('まだ記録がありません。「記録」タブでトレーニングを保存すると、ここに成長グラフが表示されます。');
+      return;
+    }
+    analysisControls.hidden = false;
+    if (names.indexOf(analysisState.exercise) === -1) {
+      analysisState.exercise = names[0]; // 最近やった種目
+      analysisState.weight = undefined;
+    }
+    setSelectOptions(analysisExerciseSelect, names.map(function (n) { return { value: n, text: n }; }));
+    analysisExerciseSelect.value = analysisState.exercise;
+
+    // --- 表示項目ボタン ---
+    metricButtons.forEach(function (btn) {
+      var active = btn.getAttribute('data-metric') === analysisState.metric;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    // --- 重量の選択肢（最大回数のときだけ表示） ---
+    var weightOptions = analytics.getWeightOptions(workouts, analysisState.exercise);
+    var weightValues = weightOptions.map(function (o) { return o.weight; });
+    if (analysisState.weight === undefined ||
+        (analysisState.weight !== null && weightValues.indexOf(analysisState.weight) === -1)) {
+      analysisState.weight = analytics.getDefaultWeight(workouts, analysisState.exercise);
+    }
+    setSelectOptions(
+      analysisWeightSelect,
+      weightOptions
+        .map(function (o) {
+          return { value: String(o.weight), text: formatWeightLabel(o.weight) + '（' + o.count + 'セット）' };
+        })
+        .concat([{ value: ALL_WEIGHTS_VALUE, text: 'すべての重量' }])
+    );
+    analysisWeightSelect.value = analysisState.weight === null ? ALL_WEIGHTS_VALUE : String(analysisState.weight);
+    analysisWeightField.hidden = analysisState.metric !== 'maxReps';
+
+    // --- 集計（analytics.js） ---
+    var series = analytics.buildSeries(workouts, analysisState.exercise, analysisState.metric, {
+      weight: analysisState.metric === 'maxReps' ? analysisState.weight : null
+    });
+    if (series.length === 0) {
+      showAnalysisMessage('この条件の記録はありません。');
+      return;
+    }
+    analysisMessage.hidden = true;
+    analysisResult.hidden = false;
+
+    // --- タイトル ---
+    var metricInfo = analytics.METRICS[analysisState.metric];
+    var title = analysisState.exercise + '：' + metricInfo.label + '（' + metricInfo.unit + '）';
+    if (analysisState.metric === 'maxReps') {
+      title += analysisState.weight === null ? '・すべての重量' : '・' + formatWeightLabel(analysisState.weight);
+    }
+    chartTitle.textContent = title;
+
+    // --- 表 ---
+    analysisValueHeader.textContent = metricInfo.label;
+    analysisTableBody.innerHTML = '';
+    series.slice().reverse().forEach(function (point) {
+      analysisTableBody.appendChild(
+        el('tr', {}, [
+          el('td', { text: formatDateJa(point.date) }),
+          el('td', { text: formatMetricValue(point.value, analysisState.metric) }),
+          el('td', { text: point.setCount + 'セット' })
+        ])
+      );
+    });
+
+    // --- 補足メッセージ ---
+    var notes = [];
+    if (series.length === 1) {
+      notes.push('記録が1日分のため点が1つだけ表示されています。記録が増えると線でつながります。');
+    }
+    if (analysisState.metric === 'volume' && series.every(function (p) { return p.value === 0; })) {
+      notes.push('自重のみの記録は体重を記録していないため、総負荷量が0kgになります。「最大回数」で成長を確認できます。');
+    }
+    var chartOk = drawChart(series, analysisState.metric);
+    if (!chartOk) {
+      notes.push('グラフ部品（Chart.js）を読み込めませんでした。インターネット接続を確認してください。下の一覧で数値は確認できます。');
+    }
+    chartNote.textContent = notes.join('\n');
+    chartNote.hidden = notes.length === 0;
+  }
+
+  // Chart.js で折れ線グラフを描く。Chart.js が読み込めていなければ false を返す
+  function drawChart(series, metric) {
+    if (chartInstance) {
+      chartInstance.destroy(); // 前のグラフを消してから描き直す
+      chartInstance = null;
+    }
+    if (typeof window.Chart === 'undefined') {
+      chartCanvas.hidden = true;
+      return false;
+    }
+    chartCanvas.hidden = false;
+
+    var years = series.map(function (p) { return p.date.slice(0, 4); });
+    var withYear = years.some(function (y) { return y !== years[0]; });
+
+    chartInstance = new window.Chart(chartCanvas, {
+      type: 'line',
+      data: {
+        labels: series.map(function (p) { return formatDateShort(p.date, withYear); }),
+        datasets: [{
+          label: analytics.METRICS[metric].label,
+          data: series.map(function (p) { return p.value; }),
+          borderColor: '#111111',
+          backgroundColor: '#111111',
+          borderWidth: 3,
+          pointRadius: 5,
+          pointHoverRadius: 8,
+          tension: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false, // 高さは CSS の .chart-box に合わせる
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: function (items) { return formatDateJa(series[items[0].dataIndex].date); },
+              label: function (item) { return formatMetricValue(series[item.dataIndex].value, metric); }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#444444', font: { size: 12 } } },
+          y: {
+            // 回数・総負荷量は0から表示。重量は変化が見やすいよう0からにしない
+            beginAtZero: metric !== 'maxWeight',
+            grid: { color: '#e9e9e9' },
+            ticks: { color: '#444444', font: { size: 12 }, precision: metric === 'maxReps' ? 0 : undefined }
+          }
+        }
+      }
+    });
+    return true;
+  }
+
+  function handleMetricClick(event) {
+    analysisState.metric = event.currentTarget.getAttribute('data-metric');
+    renderAnalysis();
+  }
+
+  function handleAnalysisExerciseChange() {
+    analysisState.exercise = analysisExerciseSelect.value;
+    analysisState.weight = undefined; // 種目が変わったら重量は自動で選び直す
+    renderAnalysis();
+  }
+
+  function handleAnalysisWeightChange() {
+    var value = analysisWeightSelect.value;
+    analysisState.weight = value === ALL_WEIGHTS_VALUE ? null : Number(value);
+    renderAnalysis();
+  }
+
+  // =========================================================
   // 画面切り替え
   // =========================================================
 
   async function showView(viewName) {
     document.getElementById('view-record').hidden = viewName !== 'record';
     document.getElementById('view-history').hidden = viewName !== 'history';
+    document.getElementById('view-analysis').hidden = viewName !== 'analysis';
     navButtons.forEach(function (btn) {
       btn.classList.toggle('is-active', btn.getAttribute('data-view') === viewName);
     });
@@ -523,6 +751,9 @@
     } else if (viewName === 'record') {
       // 履歴で記録を削除した場合などに備えて、前回記録を探し直す
       await updatePreviousRecord();
+    } else if (viewName === 'analysis') {
+      // 開くたびに最新の記録で集計し直す
+      await renderAnalysis();
     }
   }
 
@@ -547,6 +778,11 @@
     saveBtn.addEventListener('click', handleSave);
     historyList.addEventListener('click', handleHistoryClick);
     exportBtn.addEventListener('click', handleExport);
+    analysisExerciseSelect.addEventListener('change', handleAnalysisExerciseChange);
+    analysisWeightSelect.addEventListener('change', handleAnalysisWeightChange);
+    metricButtons.forEach(function (btn) {
+      btn.addEventListener('click', handleMetricClick);
+    });
     navButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
         showView(btn.getAttribute('data-view'));

@@ -11,6 +11,9 @@
 - 1日分のトレーニングを保存（ブラウザの localStorage に保存）
 - 保存した履歴を一覧表示・削除
 - 記録をJSONファイルにエクスポート
+- 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
+  - 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算
+  - グラフ描画には Chart.js（CDNから読み込み）を使用。オフライン時はグラフの代わりに数値の一覧のみ表示
 
 ## ファイル構成
 
@@ -19,8 +22,10 @@
 | `index.html` | 画面の骨組み |
 | `css/style.css` | 見た目 |
 | `js/storage.js` | データ保存の担当（localStorageの読み書き） |
+| `js/analytics.js` | グラフ用の集計担当（画面や保存には触らない） |
 | `js/app.js` | 画面の担当（入力・表示・ボタン操作） |
 | `tests/storage.test.js` | `storage.js` の自動テスト |
+| `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
 `app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `deleteWorkout` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
@@ -31,10 +36,11 @@
 
 ## テスト
 
-Node.js が入っていれば次のコマンドで保存処理をテストできます。
+Node.js が入っていれば次のコマンドで保存処理・集計処理をテストできます。
 
 ```
 node tests/storage.test.js
+node tests/analytics.test.js
 ```
 
 ## GitHub Pages で公開

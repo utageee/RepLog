@@ -48,18 +48,70 @@
       <div id="history-list"></div>
       <p id="empty-history-message" class="empty-message" hidden>まだ記録がありません</p>
     </section>
+
+    <!-- ===== 分析画面（種目別の成長グラフ） ===== -->
+    <section id="view-analysis" class="view" aria-label="分析" hidden>
+      <div id="analysis-controls">
+        <div class="field">
+          <label for="analysis-exercise-select" class="field-label">種目</label>
+          <select id="analysis-exercise-select" class="input-large"></select>
+        </div>
+
+        <div class="field">
+          <span id="metric-label" class="field-label">表示項目</span>
+          <div class="segmented" role="group" aria-labelledby="metric-label">
+            <button type="button" class="segmented-btn is-active" data-metric="maxWeight" aria-pressed="true">最高重量</button>
+            <button type="button" class="segmented-btn" data-metric="maxReps" aria-pressed="false">最大回数</button>
+            <button type="button" class="segmented-btn" data-metric="volume" aria-pressed="false">総負荷量</button>
+          </div>
+        </div>
+
+        <!-- 「最大回数」のときだけ表示：同じ重量どうしで比べるための重量選択 -->
+        <div id="analysis-weight-field" class="field" hidden>
+          <label for="analysis-weight-select" class="field-label">比較する重量</label>
+          <select id="analysis-weight-select" class="input-large"></select>
+        </div>
+      </div>
+
+      <p id="analysis-message" class="empty-message" hidden></p>
+
+      <div id="analysis-result" hidden>
+        <div class="chart-card">
+          <p id="chart-title" class="chart-title"></p>
+          <div class="chart-box">
+            <canvas id="analysis-chart" role="img" aria-label="成長グラフ"></canvas>
+          </div>
+          <p id="chart-note" class="chart-note" hidden></p>
+        </div>
+
+        <table class="analysis-table">
+          <thead>
+            <tr><th>日付</th><th id="analysis-value-header">値</th><th>セット数</th></tr>
+          </thead>
+          <tbody id="analysis-table-body"></tbody>
+        </table>
+        <p class="chart-note">※ 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算しています。</p>
+      </div>
+    </section>
   </main>
 
   <!-- ===== 下部タブ（片手で押しやすい位置） ===== -->
   <nav class="bottom-nav" aria-label="画面切り替え">
     <button type="button" class="nav-btn is-active" data-view="record">記録</button>
     <button type="button" class="nav-btn" data-view="history">履歴</button>
+    <button type="button" class="nav-btn" data-view="analysis">分析</button>
   </nav>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- storage.js（保存担当）を先に読み込み、そのあと app.js（画面担当）を読み込む -->
+  <!-- グラフ描画ライブラリ Chart.js（無料）。integrity は配信ファイルが改ざんされていないかのチェック -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
+    integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD"
+    crossorigin="anonymous"></script>
+
+  <!-- storage.js（保存担当）→ analytics.js（集計担当）→ app.js（画面担当）の順に読み込む -->
   <script src="js/storage.js"></script>
+  <script src="js/analytics.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
