@@ -45,6 +45,9 @@
     <!-- ===== 履歴画面 ===== -->
     <section id="view-history" class="view" aria-label="トレーニング履歴" hidden>
       <button type="button" id="export-btn" class="btn btn-secondary btn-block">記録をJSONでエクスポート</button>
+      <!-- 見えないファイル選択欄を、下のボタンから開く -->
+      <button type="button" id="import-btn" class="btn btn-secondary btn-block">JSONファイルから読み込み</button>
+      <input type="file" id="import-file-input" accept=".json,application/json" hidden>
       <div id="history-list"></div>
       <p id="empty-history-message" class="empty-message" hidden>まだ記録がありません</p>
     </section>

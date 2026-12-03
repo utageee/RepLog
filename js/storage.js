@@ -79,6 +79,51 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  // ---------- インポート用 ----------
+
+  // 読み込んだ記録1件が正しい形かチェックし、必要な項目だけを取り出す
+  // おかしなところがあればエラーを投げる（何件目のどこが悪いかをメッセージに入れる）
+  function normalizeImportedWorkout(workout, index) {
+    var label = (index + 1) + '件目の記録';
+    if (!workout || typeof workout !== 'object') throw new Error(label + 'の形式が正しくありません');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(workout.date)) throw new Error(label + 'の日付が正しくありません');
+    label += '（' + workout.date + '）';
+    if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
+      throw new Error(label + 'に種目がありません');
+    }
+    var exercises = workout.exercises.map(function (exercise) {
+      var name = exercise && typeof exercise.name === 'string' ? exercise.name.trim() : '';
+      if (!name) throw new Error(label + 'に種目名がない種目があります');
+      if (!Array.isArray(exercise.sets) || exercise.sets.length === 0) {
+        throw new Error(label + 'の「' + name + '」にセットがありません');
+      }
+      var sets = exercise.sets.map(function (set) {
+        var ok = set &&
+          typeof set.weight === 'number' && Number.isFinite(set.weight) && set.weight >= 0 &&
+          Number.isInteger(set.reps) && set.reps > 0;
+        if (!ok) throw new Error(label + 'の「' + name + '」に正しくないセットがあります');
+        return { weight: set.weight, reps: set.reps };
+      });
+      return { name: name, sets: sets };
+    });
+    return {
+      id: typeof workout.id === 'string' && workout.id ? workout.id : null,
+      date: workout.date,
+      exercises: exercises,
+      createdAt: typeof workout.createdAt === 'string' ? workout.createdAt : null
+    };
+  }
+
+  // 「日付＋種目＋セット」が同じなら同じ記録とみなすための文字列
+  function workoutContentKey(workout) {
+    return JSON.stringify([
+      workout.date,
+      workout.exercises.map(function (ex) {
+        return [ex.name, ex.sets.map(function (s) { return [s.weight, s.reps]; })];
+      })
+    ]);
+  }
+
   var RepLogStorage = {
     /** 保存済みトレーニングを新しい順で全件取得 */
     getWorkouts: async function () {
@@ -147,6 +192,59 @@
         }
       }
       return null;
+    },
+
+    /**
+     * 記録をまとめて取り込む（今ある記録は消さず、追加だけする）
+     * @param {Object|Array} input エクスポートしたファイルの中身（{ workouts: [...] }）または記録の配列
+     * @returns {{added: number, skipped: number}} 追加した件数と、重複のため追加しなかった件数
+     *
+     * ・1件でも正しくない記録があれば、何も取り込まずにエラーにする（中途半端に入らないように）
+     * ・同じIDの記録、または「日付＋種目＋セット」がまったく同じ記録はスキップする
+     *   （同じファイルを2回読み込んでも重複しない）
+     */
+    importWorkouts: async function (input) {
+      var list = Array.isArray(input) ? input : input && input.workouts;
+      if (!Array.isArray(list)) {
+        throw new Error('RepLogの記録ファイルではありません');
+      }
+      if (list.length === 0) {
+        throw new Error('ファイルに記録がありません');
+      }
+      // 先に全件チェック（ここでエラーになれば保存データには一切触らない）
+      var incoming = list.map(normalizeImportedWorkout);
+
+      var data = readData();
+      var usedIds = {};
+      var usedKeys = {};
+      data.workouts.forEach(function (w) {
+        usedIds[w.id] = true;
+        if (Array.isArray(w.exercises)) usedKeys[workoutContentKey(w)] = true;
+      });
+
+      var added = 0;
+      var skipped = 0;
+      incoming.forEach(function (w) {
+        var key = workoutContentKey(w);
+        if ((w.id && usedIds[w.id]) || usedKeys[key]) {
+          skipped++;
+          return;
+        }
+        var id = w.id || createId();
+        while (usedIds[id]) id = createId(); // 念のためIDの重複を避ける
+        data.workouts.push({
+          id: id,
+          date: w.date,
+          exercises: w.exercises,
+          createdAt: w.createdAt || new Date().toISOString()
+        });
+        usedIds[id] = true;
+        usedKeys[key] = true;
+        added++;
+      });
+
+      if (added > 0) writeData(data);
+      return { added: added, skipped: skipped };
     },
 
     /** エクスポート用にデータ全体を取得 */

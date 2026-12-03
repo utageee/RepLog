@@ -172,6 +172,63 @@ test('前回記録：以前の形式で保存された既存データでも動�
   assert.equal((await storage.getWorkouts()).length, 1);
 });
 
+// ---------- インポート（importWorkouts） ----------
+
+const importSample = {
+  app: 'RepLog',
+  version: 1,
+  workouts: [
+    { date: '2026-05-24', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 30, reps: 10 }, { weight: 30, reps: 8 }] }] },
+    { date: '2026-05-29', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 7 }] }] }
+  ]
+};
+
+test('インポート：今ある記録を残したまま追加される', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-12-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const result = await storage.importWorkouts(importSample);
+  assert.deepEqual(result, { added: 2, skipped: 0 });
+  const list = await storage.getWorkouts();
+  assert.deepEqual(list.map((w) => w.date), ['2026-12-01', '2026-05-29', '2026-05-24']);
+  assert.ok(list.every((w) => typeof w.id === 'string' && w.id && typeof w.createdAt === 'string'));
+  assert.equal(new Set(list.map((w) => w.id)).size, 3);
+});
+
+test('インポート：同じファイルを2回読み込んでも重複しない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.importWorkouts(importSample);
+  const second = await storage.importWorkouts(importSample);
+  assert.deepEqual(second, { added: 0, skipped: 2 });
+  assert.equal((await storage.getWorkouts()).length, 2);
+});
+
+test('インポート：エクスポートしたファイルをそのまま読み込める（IDが同じものはスキップ）', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.importWorkouts(importSample);
+  const exported = JSON.parse(JSON.stringify(await storage.exportData()));
+  assert.deepEqual(await storage.importWorkouts(exported), { added: 0, skipped: 2 });
+  // 別の端末（空の状態）に読み込むと全件入る
+  memory.clear();
+  const other = loadStorage();
+  assert.deepEqual(await other.importWorkouts(exported), { added: 2, skipped: 0 });
+  assert.deepEqual((await other.getWorkouts()).map((w) => w.id).sort(), exported.workouts.map((w) => w.id).sort());
+});
+
+test('インポート：正しくない記録が1件でもあれば何も取り込まない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-12-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const before = memory.get('replog.data.v1');
+  const bad = { workouts: [importSample.workouts[0], { date: '2026-06-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 30, reps: 0 }] }] }] };
+  await assert.rejects(storage.importWorkouts(bad), /2件目の記録（2026-06-01）/);
+  await assert.rejects(storage.importWorkouts({ hello: 1 }), /RepLogの記録ファイルではありません/);
+  await assert.rejects(storage.importWorkouts({ workouts: [{ date: '6/1', exercises: [] }] }), /日付/);
+  assert.equal(memory.get('replog.data.v1'), before);
+});
+
 test('壊れたデータがあっても動き、元データは退避される', async () => {
   memory.clear();
   memory.set('replog.data.v1', '{壊れたJSON');

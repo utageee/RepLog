@@ -44,6 +44,9 @@
   var copyPreviousBtn = document.getElementById('copy-previous-btn');
   var noPreviousMessage = document.getElementById('no-previous-message');
 
+  var importBtn = document.getElementById('import-btn');
+  var importFileInput = document.getElementById('import-file-input');
+
   // 分析画面の要素
   var analytics = window.RepLogAnalytics;
   var analysisControls = document.getElementById('analysis-controls');
@@ -528,6 +531,37 @@
     }
   }
 
+  // JSONファイルを選んで記録を取り込む（今ある記録は消さずに追加）
+  async function handleImportFile() {
+    var file = importFileInput.files[0];
+    if (!file) return;
+    try {
+      var json;
+      try {
+        json = JSON.parse(await file.text());
+      } catch (parseError) {
+        showToast('JSONファイルとして読み込めませんでした', true);
+        return;
+      }
+      var list = Array.isArray(json) ? json : json && json.workouts;
+      var count = Array.isArray(list) ? list.length : 0;
+      if (!confirm(
+        '「' + file.name + '」の記録' + count + '件を読み込みます。\n' +
+        '今ある記録は消えずに、追加されます。\n（同じ内容の記録はスキップします）'
+      )) {
+        return;
+      }
+      var result = await storage.importWorkouts(json);
+      showToast(result.added + '件を追加しました' + (result.skipped ? '（重複' + result.skipped + '件はスキップ）' : ''));
+      await renderHistory();
+    } catch (error) {
+      console.error(error);
+      showToast('読み込めませんでした：' + error.message, true);
+    } finally {
+      importFileInput.value = ''; // 同じファイルをもう一度選べるように空にする
+    }
+  }
+
   // =========================================================
   // 分析画面（集計は analytics.js、ここでは表示だけを担当）
   // =========================================================
@@ -778,6 +812,10 @@
     saveBtn.addEventListener('click', handleSave);
     historyList.addEventListener('click', handleHistoryClick);
     exportBtn.addEventListener('click', handleExport);
+    importBtn.addEventListener('click', function () {
+      importFileInput.click(); // 見えないファイル選択欄を開く
+    });
+    importFileInput.addEventListener('change', handleImportFile);
     analysisExerciseSelect.addEventListener('change', handleAnalysisExerciseChange);
     analysisWeightSelect.addEventListener('change', handleAnalysisWeightChange);
     metricButtons.forEach(function (btn) {
