@@ -38,6 +38,17 @@
   var emptyHistoryMessage = document.getElementById('empty-history-message');
   var navButtons = document.querySelectorAll('.nav-btn');
   var toast = document.getElementById('toast');
+  var previousRecordBox = document.getElementById('previous-record');
+  var previousRecordTitle = document.getElementById('previous-record-title');
+  var previousRecordSets = document.getElementById('previous-record-sets');
+  var copyPreviousBtn = document.getElementById('copy-previous-btn');
+  var noPreviousMessage = document.getElementById('no-previous-message');
+
+  // ---------- 今表示している「前回の記録」 ----------
+  // { name: 種目名, beforeDate: 探したときの日付, date: 前回の日付, sets: [...] } または null
+  var previousRecord = null;
+  // 前回記録を探すたびに増える番号。古い検索結果で表示を上書きしないために使う
+  var previousRequestId = 0;
 
   // ---------- 入力中のデータ（まだ保存していないもの） ----------
   // exercises: [{ name: 'ベンチプレス', sets: [{ weight: '60', reps: '10' }] }]
@@ -146,7 +157,7 @@
             inputmode: 'decimal',
             min: '0',
             step: '0.5',
-            placeholder: '0',
+            placeholder: '自重',
             'data-field': 'weight',
             'aria-label': exercise.name + ' ' + (setIndex + 1) + 'セット目の重量'
           }
@@ -203,23 +214,95 @@
     if (isCustom) customExerciseInput.focus();
   }
 
-  function handleAddExercise() {
-    var name = exerciseSelect.value;
-    if (name === CUSTOM_OPTION_VALUE) {
-      name = customExerciseInput.value.trim();
-      if (!name) {
-        showToast('種目名を入力してください', true);
-        customExerciseInput.focus();
-        return;
-      }
-      customExerciseInput.value = '';
+  // 選択中の種目名を返す（「その他」のときは入力欄の文字）
+  function getSelectedExerciseName() {
+    if (exerciseSelect.value === CUSTOM_OPTION_VALUE) {
+      return customExerciseInput.value.trim();
     }
-    draft.exercises.push({ name: name, sets: [{ weight: '', reps: '' }] });
+    return exerciseSelect.value;
+  }
+
+  // 入力中の一覧の最後に種目カードを1つ追加する（他のカードには触らない）
+  function addExerciseToDraft(name, sets) {
+    draft.exercises.push({ name: name, sets: sets });
     renderDraft();
-    // 追加した種目の1セット目の重量欄へスクロール
+    // 追加した種目カードへスクロール
     var cards = exerciseList.querySelectorAll('.exercise-card');
     var lastCard = cards[cards.length - 1];
     if (lastCard) lastCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function handleAddExercise() {
+    var name = getSelectedExerciseName();
+    if (!name) {
+      showToast('種目名を入力してください', true);
+      customExerciseInput.focus();
+      return;
+    }
+    if (exerciseSelect.value === CUSTOM_OPTION_VALUE) {
+      customExerciseInput.value = '';
+      updatePreviousRecord();
+    }
+    addExerciseToDraft(name, [{ weight: '', reps: '' }]);
+  }
+
+  // ---------- 前回の記録 ----------
+
+  // 選択中の種目・日付で前回記録を探して表示する
+  async function updatePreviousRecord() {
+    var requestId = ++previousRequestId;
+    var name = getSelectedExerciseName();
+    var date = dateInput.value;
+    var record = null;
+
+    if (name && date) {
+      try {
+        record = await storage.getLatestExerciseRecord(name, date);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+
+    // 待っている間に種目や日付が変わっていたら、この結果は使わない
+    if (requestId !== previousRequestId) return;
+
+    previousRecord = record
+      ? { name: name, beforeDate: date, date: record.date, sets: record.sets }
+      : null;
+    renderPreviousRecord(Boolean(name && date));
+  }
+
+  function renderPreviousRecord(hasTarget) {
+    previousRecordSets.innerHTML = '';
+    previousRecordBox.hidden = !previousRecord;
+    // 種目と日付が決まっていて記録がないときだけ「記録なし」を表示
+    noPreviousMessage.hidden = !hasTarget || Boolean(previousRecord);
+    if (!previousRecord) return;
+
+    previousRecordTitle.textContent = '前回の記録（' + formatDateJa(previousRecord.date) + '）';
+    previousRecord.sets.forEach(function (set, i) {
+      previousRecordSets.appendChild(el('li', { text: formatSet(set, i) }));
+    });
+  }
+
+  function handleCopyPrevious() {
+    // 表示中の前回記録が、今選んでいる種目・日付のものか念のため確認
+    if (
+      !previousRecord ||
+      previousRecord.name !== getSelectedExerciseName() ||
+      previousRecord.beforeDate !== dateInput.value
+    ) {
+      return;
+    }
+    // 入力欄は文字列で扱うので変換する。重量0（自重）は空欄にする（保存時に0として扱われる）
+    var sets = previousRecord.sets.map(function (set) {
+      return {
+        weight: set.weight === 0 ? '' : String(set.weight),
+        reps: String(set.reps)
+      };
+    });
+    addExerciseToDraft(previousRecord.name, sets);
+    showToast('前回の記録をコピーしました');
   }
 
   // 種目カード内のボタン（セット追加・削除、種目削除）をまとめて処理
@@ -437,6 +520,9 @@
     window.scrollTo(0, 0);
     if (viewName === 'history') {
       await renderHistory();
+    } else if (viewName === 'record') {
+      // 履歴で記録を削除した場合などに備えて、前回記録を探し直す
+      await updatePreviousRecord();
     }
   }
 
@@ -448,8 +534,13 @@
     dateInput.value = todayString();
     setupExerciseSelect();
     renderDraft();
+    updatePreviousRecord();
 
     exerciseSelect.addEventListener('change', handleExerciseSelectChange);
+    exerciseSelect.addEventListener('change', updatePreviousRecord);
+    customExerciseInput.addEventListener('input', updatePreviousRecord);
+    dateInput.addEventListener('change', updatePreviousRecord);
+    copyPreviousBtn.addEventListener('click', handleCopyPrevious);
     addExerciseBtn.addEventListener('click', handleAddExercise);
     exerciseList.addEventListener('click', handleExerciseListClick);
     exerciseList.addEventListener('input', handleExerciseListInput);

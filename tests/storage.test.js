@@ -101,6 +101,77 @@ test('エクスポートデータに全件が含まれ、JSONに変換できる'
   assert.equal(parsed.workouts[0].exercises[0].sets[0].weight, 12.5);
 });
 
+// ---------- 前回の記録（getLatestExerciseRecord） ----------
+
+test('前回記録：選択日より前で一番新しい同じ種目の記録を返す', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 50, reps: 10 }] }] });
+  await storage.addWorkout({ date: '2026-11-05', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 60, reps: 10 }, { weight: 60, reps: 8 }] }] });
+  await storage.addWorkout({ date: '2026-11-07', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const record = await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-09');
+  assert.deepEqual(record, { date: '2026-11-05', sets: [{ weight: 60, reps: 10 }, { weight: 60, reps: 8 }] });
+});
+
+test('前回記録：選択日と同じ日・後の日の記録は使わない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 50, reps: 10 }] }] });
+  await storage.addWorkout({ date: '2026-11-05', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 60, reps: 10 }] }] });
+  await storage.addWorkout({ date: '2026-11-09', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 70, reps: 5 }] }] });
+  const record = await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-05');
+  assert.equal(record.date, '2026-11-01');
+  assert.equal(record.sets[0].weight, 50);
+  assert.equal(await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-01'), null);
+});
+
+test('前回記録：記録がない種目は null', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  assert.equal(await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-09'), null);
+  await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  assert.equal(await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-09'), null);
+});
+
+test('前回記録：自重（重量0）の記録も取得できる', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 12 }, { weight: 0, reps: 10 }] }] });
+  const record = await storage.getLatestExerciseRecord('懸垂', '2026-11-09');
+  assert.deepEqual(record.sets, [{ weight: 0, reps: 12 }, { weight: 0, reps: 10 }]);
+});
+
+test('前回記録：受け取ったデータを書き換えても保存データは変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 60, reps: 10 }] }] });
+  const before = memory.get('replog.data.v1');
+  const record = await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-09');
+  record.sets[0].weight = 999;
+  record.sets.push({ weight: 1, reps: 1 });
+  assert.equal(memory.get('replog.data.v1'), before);
+  const again = await storage.getLatestExerciseRecord('ベンチプレス', '2026-11-09');
+  assert.deepEqual(again.sets, [{ weight: 60, reps: 10 }]);
+});
+
+test('前回記録：以前の形式で保存された既存データでも動く', async () => {
+  memory.clear();
+  // 機能追加前のアプリが保存したのと同じ形のデータを直接置く
+  memory.set('replog.data.v1', JSON.stringify({
+    version: 1,
+    workouts: [{
+      id: 'old-1',
+      date: '2026-11-03',
+      exercises: [{ name: 'ラットプルダウン', sets: [{ weight: 40, reps: 10 }] }],
+      createdAt: '2026-11-03T10:00:00.000Z'
+    }]
+  }));
+  const storage = loadStorage();
+  const record = await storage.getLatestExerciseRecord('ラットプルダウン', '2026-11-09');
+  assert.deepEqual(record, { date: '2026-11-03', sets: [{ weight: 40, reps: 10 }] });
+  assert.equal((await storage.getWorkouts()).length, 1);
+});
+
 test('壊れたデータがあっても動き、元データは退避される', async () => {
   memory.clear();
   memory.set('replog.data.v1', '{壊れたJSON');

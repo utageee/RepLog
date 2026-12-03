@@ -24,6 +24,15 @@
         <label for="exercise-select" class="field-label">種目</label>
         <select id="exercise-select" class="input-large"></select>
         <input type="text" id="custom-exercise-input" class="input-large" placeholder="種目名を入力" maxlength="40" hidden>
+
+        <!-- 選択中の種目の前回記録（選択中の日付より前で一番新しいもの） -->
+        <div id="previous-record" class="previous-record" hidden>
+          <p id="previous-record-title" class="previous-record-title"></p>
+          <ul id="previous-record-sets" class="previous-record-sets"></ul>
+          <button type="button" id="copy-previous-btn" class="btn btn-primary btn-block">前回の記録をコピー</button>
+        </div>
+        <p id="no-previous-message" class="no-previous-message" hidden>この種目の過去の記録はありません</p>
+
         <button type="button" id="add-exercise-btn" class="btn btn-secondary btn-block">＋ 種目を追加</button>
       </div>
 

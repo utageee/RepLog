@@ -120,6 +120,35 @@
       return data.workouts.length < before; // 削除できたら true
     },
 
+    /**
+     * 指定した種目の「直近の過去記録」を1件取得（読み取り専用・保存データは変更しない）
+     * beforeDate より前の日付だけを対象にする（同じ日付の記録は含めない）
+     * @param {string} exerciseName 種目名（例: "ベンチプレス"）
+     * @param {string} beforeDate   基準の日付（例: "2026-12-03"）
+     * @returns {{date: string, sets: Array}|null} 見つからなければ null
+     */
+    getLatestExerciseRecord: async function (exerciseName, beforeDate) {
+      if (!exerciseName || !/^\d{4}-\d{2}-\d{2}$/.test(beforeDate)) {
+        return null;
+      }
+      // 新しい順に並べて、条件に合う最初の記録を探す
+      var workouts = sortNewestFirst(readData().workouts);
+      for (var i = 0; i < workouts.length; i++) {
+        var workout = workouts[i];
+        // "YYYY-MM-DD" 形式の文字列は、そのまま大小比較すると日付の前後比較になる
+        if (!(workout.date < beforeDate)) continue;
+        var exercises = Array.isArray(workout.exercises) ? workout.exercises : [];
+        for (var j = 0; j < exercises.length; j++) {
+          var exercise = exercises[j];
+          if (exercise.name === exerciseName && Array.isArray(exercise.sets) && exercise.sets.length > 0) {
+            // コピーを返すので、受け取った側が書き換えても保存データは変わらない
+            return clone({ date: workout.date, sets: exercise.sets });
+          }
+        }
+      }
+      return null;
+    },
+
     /** エクスポート用にデータ全体を取得 */
     exportData: async function () {
       var data = readData();
