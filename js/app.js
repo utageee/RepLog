@@ -49,6 +49,8 @@
   var copyPreviousBtn = document.getElementById('copy-previous-btn');
   var noPreviousMessage = document.getElementById('no-previous-message');
 
+  var brokenWarning = document.getElementById('broken-warning');
+  var brokenBackupList = document.getElementById('broken-backup-list');
   var importBtn = document.getElementById('import-btn');
   var importFileInput = document.getElementById('import-file-input');
 
@@ -511,12 +513,14 @@
     historyList.innerHTML = '';
     var workouts;
     try {
-      workouts = await storage.getWorkouts();
+      workouts = await storage.getWorkouts(); // 壊れたデータがあれば、ここで退避される
     } catch (error) {
       console.error(error);
-      showToast('履歴の読み込みに失敗しました', true);
+      showToast('履歴の読み込みに失敗しました：' + error.message, true);
+      await renderBrokenWarning();
       return;
     }
+    await renderBrokenWarning();
 
     emptyHistoryMessage.hidden = workouts.length > 0;
 
@@ -667,6 +671,87 @@
     showToast('編集をやめました');
   }
 
+  // 文字データをファイルとしてダウンロードさせる（エクスポートと壊れたデータの保存で共通）
+  function downloadFile(fileName, text, mimeType) {
+    var blob = new Blob([text], { type: mimeType });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  // ---------- 壊れたデータの警告 ----------
+
+  // "2026-12-30T04:45:12.345Z" → "2026年12月30日 13:45:12"（端末の現地時間）
+  function formatDateTimeJa(isoString) {
+    var d = new Date(isoString);
+    return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
+      pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  // ファイル名用 "20261230-134512"
+  function formatDateTimeForFile(isoString) {
+    var d = new Date(isoString);
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' +
+      pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+  }
+
+  // 退避データがあれば、履歴画面の上に警告と「ファイルに保存」ボタンを出す
+  async function renderBrokenWarning() {
+    var backups = [];
+    try {
+      backups = await storage.getBrokenBackups();
+    } catch (error) {
+      console.error(error);
+    }
+    brokenBackupList.innerHTML = '';
+    brokenWarning.hidden = backups.length === 0;
+
+    backups.forEach(function (backup, index) {
+      var when = backup.savedAt ? formatDateTimeJa(backup.savedAt) : '日時不明';
+      var length = backup.content === null ? 0 : backup.content.length;
+      brokenBackupList.appendChild(
+        el('div', { className: 'broken-item' }, [
+          el('p', {
+            className: 'broken-item-info',
+            text: '退避データ' + (index + 1) + '：' + when + '（' + length.toLocaleString('ja-JP') + '文字）'
+          }),
+          el('button', {
+            className: 'btn btn-secondary btn-block',
+            text: 'ファイルに保存',
+            attrs: { type: 'button', 'data-key': backup.key }
+          })
+        ])
+      );
+    });
+  }
+
+  // 退避データを、保存されていた文字そのままのテキストファイルとしてダウンロードする
+  async function handleBrokenBackupClick(event) {
+    var button = event.target.closest('button[data-key]');
+    if (!button) return;
+    try {
+      var key = button.getAttribute('data-key');
+      var backup = (await storage.getBrokenBackups()).filter(function (b) { return b.key === key; })[0];
+      if (!backup || backup.content === null) {
+        showToast('退避データが見つかりません', true);
+        return;
+      }
+      var stamp = backup.savedAt ? formatDateTimeForFile(backup.savedAt) : 'unknown';
+      downloadFile('replog-broken-' + stamp + '.txt', backup.content, 'text/plain;charset=utf-8');
+      showToast('退避データをファイルに保存しました');
+    } catch (error) {
+      console.error(error);
+      showToast('ファイルに保存できませんでした', true);
+    }
+  }
+
   // JSONファイルとしてダウンロードさせる
   async function handleExport() {
     try {
@@ -676,17 +761,7 @@
         return;
       }
       var json = JSON.stringify(data, null, 2);
-      var blob = new Blob([json], { type: 'application/json' });
-      var url = URL.createObjectURL(blob);
-      var link = document.createElement('a');
-      link.href = url;
-      link.download = 'replog-' + todayString() + '.json';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(function () {
-        URL.revokeObjectURL(url);
-      }, 1000);
+      downloadFile('replog-' + todayString() + '.json', json, 'application/json');
       showToast(data.workouts.length + '件の記録をエクスポートしました');
     } catch (error) {
       console.error(error);
@@ -979,6 +1054,7 @@
     cancelEditBtn.addEventListener('click', handleCancelEdit);
     historyList.addEventListener('click', handleHistoryClick);
     exportBtn.addEventListener('click', handleExport);
+    brokenBackupList.addEventListener('click', handleBrokenBackupClick);
     importBtn.addEventListener('click', function () {
       importFileInput.click(); // 見えないファイル選択欄を開く
     });

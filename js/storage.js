@@ -50,9 +50,42 @@
       return data;
     } catch (error) {
       // 壊れたデータは消さずに別の場所へ退避してから、空の状態で始める
-      global.localStorage.setItem(STORAGE_KEY + '.broken.' + Date.now(), raw);
+      backupBrokenData(raw);
       console.error('保存データを読み込めませんでした。退避しました。', error);
       return createEmptyData();
+    }
+  }
+
+  // ---------- 壊れたデータの退避 ----------
+  // 退避先の名前は "replog.data.v1.broken.退避した時刻（ミリ秒）"（以前から同じ形式）
+  var BROKEN_PREFIX = STORAGE_KEY + '.broken.';
+
+  // 退避済みデータの保存名（キー）の一覧を、古い順に返す
+  function listBrokenKeys() {
+    var storageArea = global.localStorage;
+    var keys = [];
+    for (var i = 0; i < storageArea.length; i++) {
+      var key = storageArea.key(i);
+      if (key && key.indexOf(BROKEN_PREFIX) === 0) keys.push(key);
+    }
+    return keys.sort(function (a, b) {
+      return Number(a.slice(BROKEN_PREFIX.length)) - Number(b.slice(BROKEN_PREFIX.length));
+    });
+  }
+
+  // 壊れたデータを退避する
+  // ・まったく同じ内容がすでに退避されていれば、新しく退避しない（重複防止）
+  // ・退避できなかったらエラーにする。読み込みがエラーになれば、その後の保存処理も止まるので、
+  //   壊れた元データが新しいデータで上書きされて失われることがない
+  function backupBrokenData(raw) {
+    var alreadySaved = listBrokenKeys().some(function (key) {
+      return global.localStorage.getItem(key) === raw;
+    });
+    if (alreadySaved) return;
+    try {
+      global.localStorage.setItem(BROKEN_PREFIX + Date.now(), raw);
+    } catch (error) {
+      throw new Error('壊れた保存データを退避できませんでした。データを守るため処理を中止しました（' + error.message + '）');
     }
   }
 
@@ -287,6 +320,21 @@
 
       if (added > 0) writeData(data);
       return { added: added, skipped: skipped };
+    },
+
+    /**
+     * 退避されている壊れたデータの一覧（古い順）。読むだけで、削除はしない
+     * @returns [{ key: 保存名, savedAt: 退避した日時（ISO形式）または null, content: 元の文字そのまま }]
+     */
+    getBrokenBackups: async function () {
+      return listBrokenKeys().map(function (key) {
+        var time = Number(key.slice(BROKEN_PREFIX.length));
+        return {
+          key: key,
+          savedAt: Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null,
+          content: global.localStorage.getItem(key)
+        };
+      });
     },
 
     /** エクスポート用にデータ全体を取得 */

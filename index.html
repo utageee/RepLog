@@ -50,6 +50,12 @@
 
     <!-- ===== 履歴画面 ===== -->
     <section id="view-history" class="view" aria-label="トレーニング履歴" hidden>
+      <!-- 壊れた保存データが退避されているときだけ表示 -->
+      <div id="broken-warning" class="broken-warning" role="alert" hidden>
+        <p class="broken-warning-title">注意：読み込めなかった保存データがあります</p>
+        <p class="broken-warning-text">保存データが壊れていたため、元のデータを別の場所に退避しました。退避したデータは自動では削除されません。下のボタンでファイルに保存し、大切に保管してください。</p>
+        <div id="broken-backup-list"></div>
+      </div>
       <button type="button" id="export-btn" class="btn btn-secondary btn-block">記録をJSONでエクスポート</button>
       <!-- 見えないファイル選択欄を、下のボタンから開く -->
       <button type="button" id="import-btn" class="btn btn-secondary btn-block">JSONファイルから読み込み</button>

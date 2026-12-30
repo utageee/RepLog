@@ -10,10 +10,17 @@ const path = require('node:path');
 
 // --- localStorage の偽物 ---
 const memory = new Map();
+// failSetItem に関数を入れると、その条件に合う保存をわざと失敗させられる（容量不足などの再現用）
+let failSetItem = null;
 globalThis.localStorage = {
   getItem: (key) => (memory.has(key) ? memory.get(key) : null),
-  setItem: (key, value) => memory.set(key, String(value)),
-  removeItem: (key) => memory.delete(key)
+  setItem: (key, value) => {
+    if (failSetItem && failSetItem(key)) throw new Error('QuotaExceededError（テスト用）');
+    memory.set(key, String(value));
+  },
+  removeItem: (key) => memory.delete(key),
+  get length() { return memory.size; },
+  key: (i) => [...memory.keys()][i] ?? null
 };
 
 // storage.js は種目名のルール（exercise-name.js）を使うので先に読み込む
@@ -311,6 +318,126 @@ test('インポート：正しくない記録が1件でもあれば何も取り�
   await assert.rejects(storage.importWorkouts({ hello: 1 }), /RepLogの記録ファイルではありません/);
   await assert.rejects(storage.importWorkouts({ workouts: [{ date: '6/1', exercises: [] }] }), /日付/);
   assert.equal(memory.get('replog.data.v1'), before);
+});
+
+// ---------- 壊れたデータの退避と救出 ----------
+
+const KEY = 'replog.data.v1';
+const brokenKeys = () => [...memory.keys()].filter((k) => k.startsWith(KEY + '.broken.'));
+// console.error の表示と Date.now をテスト中だけ差し替える
+async function quietly(fn) {
+  const originalError = console.error;
+  const originalNow = Date.now;
+  let fakeNow = 1767000000000;
+  console.error = () => {};
+  Date.now = () => (fakeNow += 1000); // 呼ぶたびに1秒進む（毎回ちがう退避名になる条件で試す）
+  try {
+    return await fn();
+  } finally {
+    console.error = originalError;
+    Date.now = originalNow;
+  }
+}
+
+test('退避：正常なデータでは何も退避しない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-12-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  await storage.getWorkouts();
+  await storage.exportData();
+  assert.equal(brokenKeys().length, 0);
+  assert.deepEqual(await storage.getBrokenBackups(), []);
+});
+
+test('退避：同じ壊れたデータを何度読み込んでも、退避は1つだけ', async () => {
+  memory.clear();
+  memory.set(KEY, '{壊れたJSON');
+  const storage = loadStorage();
+  await quietly(async () => {
+    for (let i = 0; i < 5; i++) await storage.getWorkouts();
+    await storage.exportData();
+    await storage.getLatestExerciseRecord('ベンチプレス', '2026-12-01');
+  });
+  assert.equal(brokenKeys().length, 1);
+  assert.equal(memory.get(brokenKeys()[0]), '{壊れたJSON');
+  assert.equal(memory.get(KEY), '{壊れたJSON'); // 読み込むだけなら本体も書き換えない
+});
+
+test('退避：以前のバージョンで重複して退避済みでも、さらに増やさない', async () => {
+  memory.clear();
+  memory.set(KEY, 'broken');
+  memory.set(KEY + '.broken.1000', 'broken');
+  memory.set(KEY + '.broken.2000', 'broken');
+  const storage = loadStorage();
+  await quietly(() => storage.getWorkouts());
+  assert.deepEqual(brokenKeys().sort(), [KEY + '.broken.1000', KEY + '.broken.2000']); // 既存は消さず、増やさない
+});
+
+test('退避：内容がちがう壊れたデータは、別々に退避される', async () => {
+  memory.clear();
+  memory.set(KEY, '壊れ方A');
+  const storage = loadStorage();
+  await quietly(async () => {
+    await storage.getWorkouts();
+    memory.set(KEY, '{"workouts":"配列ではない"}'); // JSONとしては読めるが形式がちがう
+    await storage.getWorkouts();
+  });
+  const contents = brokenKeys().map((k) => memory.get(k)).sort();
+  assert.deepEqual(contents, ['{"workouts":"配列ではない"}', '壊れ方A'].sort());
+});
+
+test('救出：退避データを元の文字のまま・古い順に取り出せる', async () => {
+  memory.clear();
+  const raw = '{"version":1,"workouts":[{"id":"a","date":"2026-11-01",  途中で切れた';
+  memory.set(KEY + '.broken.1767000005000', 'あとの退避');
+  memory.set(KEY + '.broken.1767000001000', raw);
+  const storage = loadStorage();
+  const backups = await storage.getBrokenBackups();
+  assert.deepEqual(backups.map((b) => b.content), [raw, 'あとの退避']);
+  assert.equal(backups[0].key, KEY + '.broken.1767000001000');
+  assert.equal(backups[0].savedAt, new Date(1767000001000).toISOString());
+  assert.equal(brokenKeys().length, 2); // 取り出しても削除しない
+});
+
+test('退避後：新しい記録を保存しても、退避データは自動で消えない', async () => {
+  memory.clear();
+  memory.set(KEY, '{壊れたJSON');
+  const storage = loadStorage();
+  await quietly(async () => {
+    await storage.addWorkout({ date: '2026-12-30', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  });
+  assert.equal((await storage.getWorkouts()).length, 1);
+  assert.equal(brokenKeys().length, 1);
+  assert.equal((await storage.getBrokenBackups())[0].content, '{壊れたJSON');
+  // その後の編集・削除・インポート・エクスポートでも消えない
+  const w = (await storage.getWorkouts())[0];
+  await storage.updateWorkout(w.id, { date: w.date, exercises: [{ name: 'スクワット', sets: [{ weight: 85, reps: 5 }] }] });
+  await storage.importWorkouts({ workouts: [{ date: '2026-12-01', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] }] });
+  await storage.exportData();
+  await storage.deleteWorkout(w.id);
+  assert.equal(brokenKeys().length, 1);
+  assert.equal(memory.get(brokenKeys()[0]), '{壊れたJSON');
+});
+
+test('退避に失敗したら処理を止め、壊れた元データを上書きしない', async () => {
+  memory.clear();
+  memory.set(KEY, '{壊れたJSON');
+  const storage = loadStorage();
+  failSetItem = (key) => key.startsWith(KEY + '.broken.');
+  try {
+    await quietly(async () => {
+      await assert.rejects(storage.getWorkouts(), /退避できませんでした/);
+      await assert.rejects(
+        storage.addWorkout({ date: '2026-12-30', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] }),
+        /退避できませんでした/
+      );
+      await assert.rejects(storage.importWorkouts({ workouts: [{ date: '2026-12-01', exercises: [{ name: 'a', sets: [{ weight: 1, reps: 1 }] }] }] }), /退避できませんでした/);
+    });
+  } finally {
+    failSetItem = null;
+  }
+  assert.equal(memory.get(KEY), '{壊れたJSON'); // 元データは残っている
+  assert.equal(brokenKeys().length, 0);
 });
 
 test('壊れたデータがあっても動き、元データは退避される', async () => {

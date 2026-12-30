@@ -14,6 +14,7 @@
 - 保存した履歴を一覧表示・編集・削除（編集は記録画面に読み込んで直し、元の記録を上書き）
 - 記録をJSONファイルにエクスポート
 - JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ）
+- 保存データが壊れていた場合は元データを別の場所に退避し、履歴画面の警告からテキストファイルとして保存できる（同じ内容は重複して退避しない・自動では削除しない）
 - 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
   - 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算
   - グラフ描画には Chart.js（CDNから読み込み）を使用。オフライン時はグラフの代わりに数値の一覧のみ表示
@@ -31,7 +32,7 @@
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `getBrokenBackups` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて

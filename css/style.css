@@ -316,6 +316,40 @@ select.input-large {
   flex-shrink: 0;
 }
 
+/* ---------- 壊れたデータの警告 ---------- */
+.broken-warning {
+  background: var(--color-white);
+  border: 3px solid var(--color-black);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.broken-warning-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.broken-warning-text {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--color-gray-700);
+}
+
+.broken-item {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-gray-300);
+}
+
+.broken-item + .broken-item {
+  margin-top: 10px;
+}
+
+.broken-item-info {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
 /* ---------- 前回の記録 ---------- */
 .previous-record {
   background: var(--color-gray-100);
