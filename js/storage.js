@@ -60,6 +60,9 @@
   // 退避先の名前は "replog.data.v1.broken.退避した時刻（ミリ秒）"（以前から同じ形式）
   var BROKEN_PREFIX = STORAGE_KEY + '.broken.';
 
+  // 最後にエクスポート（バックアップ）した日時の保存先。記録本体とは別の場所にする
+  var LAST_BACKUP_KEY = 'replog.lastBackupAt';
+
   // 退避済みデータの保存名（キー）の一覧を、古い順に返す
   function listBrokenKeys() {
     var storageArea = global.localStorage;
@@ -335,6 +338,29 @@
           content: global.localStorage.getItem(key)
         };
       });
+    },
+
+    /**
+     * 最後にバックアップ（エクスポート）した日時を取得
+     * @returns {string|null} ISO形式の日時。まだない・読めない値なら null
+     */
+    getLastBackupAt: async function () {
+      var value = global.localStorage.getItem(LAST_BACKUP_KEY);
+      if (!value || !Number.isFinite(new Date(value).getTime())) return null;
+      return value;
+    },
+
+    /**
+     * バックアップ（エクスポート）した日時を記録する。記録本体には触らない
+     * @param {string} [isoString] 省略すると今の日時
+     */
+    setLastBackupAt: async function (isoString) {
+      var value = isoString || new Date().toISOString();
+      if (!Number.isFinite(new Date(value).getTime())) {
+        throw new Error('日時が正しくありません');
+      }
+      global.localStorage.setItem(LAST_BACKUP_KEY, value);
+      return value;
     },
 
     /** エクスポート用にデータ全体を取得 */

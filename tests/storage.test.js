@@ -440,6 +440,46 @@ test('退避に失敗したら処理を止め、壊れた元データを上書�
   assert.equal(brokenKeys().length, 0);
 });
 
+// ---------- 最終バックアップ日 ----------
+
+test('最終バックアップ日：最初は null、記録すると読み出せる', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  assert.equal(await storage.getLastBackupAt(), null);
+  const saved = await storage.setLastBackupAt('2026-12-20T03:00:00.000Z');
+  assert.equal(saved, '2026-12-20T03:00:00.000Z');
+  assert.equal(await storage.getLastBackupAt(), '2026-12-20T03:00:00.000Z');
+  // 省略すると今の日時
+  const before = Date.now();
+  const now = await storage.setLastBackupAt();
+  assert.ok(new Date(now).getTime() >= before);
+});
+
+test('最終バックアップ日：記録本体・エクスポート内容・退避データに影響しない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.addWorkout({ date: '2026-12-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const dataBefore = memory.get(KEY);
+  const exportBefore = (await storage.exportData()).workouts;
+  await storage.setLastBackupAt('2026-12-20T03:00:00.000Z');
+  assert.equal(memory.get(KEY), dataBefore);
+  assert.deepEqual((await storage.exportData()).workouts, exportBefore);
+  assert.equal('lastBackupAt' in (await storage.exportData()), false); // ファイルの中身は変えない
+  assert.deepEqual(await storage.getBrokenBackups(), []); // 退避データと混ざらない
+  // インポートしても変わらない
+  await storage.importWorkouts({ workouts: [{ date: '2026-12-02', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] }] });
+  assert.equal(await storage.getLastBackupAt(), '2026-12-20T03:00:00.000Z');
+});
+
+test('最終バックアップ日：読めない値は null として扱い、正しくない日時は保存しない', async () => {
+  memory.clear();
+  memory.set('replog.lastBackupAt', 'こわれた値');
+  const storage = loadStorage();
+  assert.equal(await storage.getLastBackupAt(), null);
+  await assert.rejects(storage.setLastBackupAt('not-a-date'), /日時が正しくありません/);
+  assert.equal(memory.get('replog.lastBackupAt'), 'こわれた値'); // 失敗しても上書きしない
+});
+
 test('壊れたデータがあっても動き、元データは退避される', async () => {
   memory.clear();
   memory.set('replog.data.v1', '{壊れたJSON');

@@ -350,6 +350,30 @@ select.input-large {
   font-size: 14px;
 }
 
+/* ---------- 最終バックアップ日 ---------- */
+.backup-status {
+  background: var(--color-gray-100);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+
+.backup-status-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.backup-status-hint {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+/* 7日以上たった・一度もしていないときは目立たせる */
+.backup-status.is-warning {
+  background: var(--color-black);
+  color: var(--color-white);
+}
+
 /* ---------- 前回の記録 ---------- */
 .previous-record {
   background: var(--color-gray-100);

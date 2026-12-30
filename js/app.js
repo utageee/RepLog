@@ -49,6 +49,10 @@
   var copyPreviousBtn = document.getElementById('copy-previous-btn');
   var noPreviousMessage = document.getElementById('no-previous-message');
 
+  var backupStatus = document.getElementById('backup-status');
+  var backupStatusText = document.getElementById('backup-status-text');
+  var backupStatusHint = document.getElementById('backup-status-hint');
+  var BACKUP_WARNING_DAYS = 7; // この日数以上バックアップしていなければ注意を出す
   var brokenWarning = document.getElementById('broken-warning');
   var brokenBackupList = document.getElementById('broken-backup-list');
   var importBtn = document.getElementById('import-btn');
@@ -101,7 +105,11 @@
   // 端末の現地時間で今日の日付を "YYYY-MM-DD" にする
   // （toISOString() は世界標準時になり、日本の朝9時前は前日になってしまうため使わない）
   function todayString() {
-    var d = new Date();
+    return todayStringOf(new Date());
+  }
+
+  // 指定した日時を、端末の現地時間で "YYYY-MM-DD" にする
+  function todayStringOf(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
 
@@ -521,6 +529,7 @@
       return;
     }
     await renderBrokenWarning();
+    await renderBackupStatus(workouts.length);
 
     emptyHistoryMessage.hidden = workouts.length > 0;
 
@@ -752,6 +761,58 @@
     }
   }
 
+  // ---------- 最終バックアップ日 ----------
+
+  // 指定した日時から今日まで、カレンダー上で何日たったか（端末の現地時間で数える）
+  // 例：昨日の23時 → 1、今日の朝 → 0
+  function daysSince(isoString, now) {
+    var then = new Date(isoString);
+    now = now || new Date();
+    var thenDay = new Date(then.getFullYear(), then.getMonth(), then.getDate());
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var days = Math.round((today - thenDay) / (24 * 60 * 60 * 1000));
+    return days < 0 ? 0 : days; // 端末の時計が戻った場合などは「今日」扱い
+  }
+
+  // 履歴画面に最終バックアップ日を表示する
+  // workoutCount：記録の件数（記録が0件で、まだバックアップしていなければ表示しない）
+  async function renderBackupStatus(workoutCount) {
+    var lastBackupAt = null;
+    try {
+      lastBackupAt = await storage.getLastBackupAt();
+    } catch (error) {
+      console.error(error);
+    }
+
+    if (!lastBackupAt && workoutCount === 0) {
+      backupStatus.hidden = true;
+      return;
+    }
+
+    var text;
+    var hint = '';
+    var warning = false;
+    if (!lastBackupAt) {
+      text = '最終バックアップ：まだバックアップしていません';
+      hint = '「記録をJSONでエクスポート」でファイルに保存しておくと安心です。';
+      warning = true;
+    } else {
+      var days = daysSince(lastBackupAt);
+      var ago = days === 0 ? '今日' : days === 1 ? '昨日' : days + '日前';
+      text = '最終バックアップ：' + formatDateJa(todayStringOf(new Date(lastBackupAt))) + '（' + ago + '）';
+      if (days >= BACKUP_WARNING_DAYS) {
+        hint = BACKUP_WARNING_DAYS + '日以上バックアップしていません。「記録をJSONでエクスポート」で保存してください。';
+        warning = true;
+      }
+    }
+
+    backupStatusText.textContent = text;
+    backupStatusHint.textContent = hint;
+    backupStatusHint.hidden = !hint;
+    backupStatus.classList.toggle('is-warning', warning);
+    backupStatus.hidden = false;
+  }
+
   // JSONファイルとしてダウンロードさせる
   async function handleExport() {
     try {
@@ -763,6 +824,13 @@
       var json = JSON.stringify(data, null, 2);
       downloadFile('replog-' + todayString() + '.json', json, 'application/json');
       showToast(data.workouts.length + '件の記録をエクスポートしました');
+      // バックアップした日時を記録して表示を更新（失敗してもエクスポート自体は完了している）
+      try {
+        await storage.setLastBackupAt();
+        await renderBackupStatus(data.workouts.length);
+      } catch (backupError) {
+        console.error(backupError);
+      }
     } catch (error) {
       console.error(error);
       showToast('エクスポートに失敗しました', true);
