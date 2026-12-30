@@ -17,6 +17,9 @@
 (function (global) {
   'use strict';
 
+  // 種目名のルール（exercise-name.js）。index.html で先に読み込んでおく
+  var ExerciseName = global.RepLogExerciseName;
+
   // グラフの表示項目
   var METRICS = {
     maxWeight: { label: '最高重量', unit: 'kg' },
@@ -39,17 +42,30 @@
 
   /**
    * 記録に出てくる種目名の一覧（重複なし・最近やった順）
+   * 空白だけが違う名前は1つにまとめる。表示名は次の順で決める
+   *   1. preferredNames（定番種目など）に同じ種目があればその名前
+   *   2. なければ、一番最近の記録で使った名前（空白を整えたもの）
+   * @param {Array} workouts
+   * @param {Array<string>} [preferredNames] 優先して使う名前の一覧
    */
-  function getExerciseNames(workouts) {
+  function getExerciseNames(workouts, preferredNames) {
     var sorted = (workouts || []).slice().sort(function (a, b) {
-      return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1;
+    });
+    var preferredByKey = {};
+    (preferredNames || []).forEach(function (name) {
+      preferredByKey[ExerciseName.toKey(name)] = name;
     });
     var names = [];
+    var seenKeys = {};
     sorted.forEach(function (workout) {
       (workout.exercises || []).forEach(function (exercise) {
-        if (exercise && exercise.name && names.indexOf(exercise.name) === -1 && getValidSets(exercise).length > 0) {
-          names.push(exercise.name);
-        }
+        if (!exercise || getValidSets(exercise).length === 0) return;
+        var key = ExerciseName.toKey(exercise.name);
+        if (!key || seenKeys[key]) return;
+        seenKeys[key] = true;
+        names.push(preferredByKey[key] || ExerciseName.toDisplayName(exercise.name));
       });
     });
     return names;
@@ -63,7 +79,8 @@
     var byDate = {};
     (workouts || []).forEach(function (workout) {
       (workout.exercises || []).forEach(function (exercise) {
-        if (!exercise || exercise.name !== exerciseName) return;
+        // 空白の違いだけなら同じ種目として集計する
+        if (!exercise || !ExerciseName.isSame(exercise.name, exerciseName)) return;
         var sets = getValidSets(exercise);
         if (sets.length === 0) return;
         if (!byDate[workout.date]) byDate[workout.date] = [];

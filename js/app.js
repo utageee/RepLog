@@ -79,6 +79,11 @@
   // 入力欄の値は文字列のまま持ち、保存するときに数値へ変換します。
   var draft = { exercises: [] };
 
+  // ---------- 種目名 ----------
+  var ExerciseName = window.RepLogExerciseName; // 種目名のルール（exercise-name.js）
+  // 記録から集めた種目名（定番の種目にないもの・最近やった順）
+  var recordedExerciseNames = [];
+
   // =========================================================
   // 小さな便利関数
   // =========================================================
@@ -134,13 +139,60 @@
   // 記録画面
   // =========================================================
 
-  function setupExerciseSelect() {
-    EXERCISES.forEach(function (name) {
-      exerciseSelect.appendChild(el('option', { text: name, attrs: { value: name } }));
-    });
+  // 種目の選択欄を作る
+  //   定番の種目 → 記録した種目（定番にないもの・最近やった順）→ その他
+  // 作り直しても、選んでいた種目はそのまま選ばれた状態にする
+  function renderExerciseOptions() {
+    var selected = exerciseSelect.value;
+    exerciseSelect.innerHTML = '';
+
+    function toOption(name) {
+      return el('option', { text: name, attrs: { value: name } });
+    }
+    exerciseSelect.appendChild(el('optgroup', { attrs: { label: '定番の種目' } }, EXERCISES.map(toOption)));
+    if (recordedExerciseNames.length > 0) {
+      exerciseSelect.appendChild(
+        el('optgroup', { attrs: { label: '記録した種目' } }, recordedExerciseNames.map(toOption))
+      );
+    }
     exerciseSelect.appendChild(
       el('option', { text: '＋ その他（自分で入力）', attrs: { value: CUSTOM_OPTION_VALUE } })
     );
+
+    var stillExists = Array.prototype.some.call(exerciseSelect.options, function (option) {
+      return option.value === selected;
+    });
+    exerciseSelect.value = stillExists ? selected : EXERCISES[0];
+  }
+
+  // 保存済みの記録から種目名を集めて、選択欄を更新する
+  async function refreshExerciseOptions() {
+    var workouts;
+    try {
+      workouts = await storage.getWorkouts();
+    } catch (error) {
+      console.error(error);
+      return; // 読めなくても定番の種目だけで使えるようにする
+    }
+    // 定番と同じ種目（空白の違いだけのものも含む）は「記録した種目」に出さない
+    recordedExerciseNames = analytics.getExerciseNames(workouts, EXERCISES).filter(function (name) {
+      return !EXERCISES.some(function (preset) {
+        return ExerciseName.isSame(preset, name);
+      });
+    });
+    renderExerciseOptions();
+  }
+
+  // 「その他」で入力された名前を整える。
+  // すでに選択肢にある種目と空白だけが違う場合は、その種目の名前に合わせる
+  function resolveExerciseName(rawName) {
+    var name = ExerciseName.toDisplayName(rawName);
+    if (!name) return '';
+    var known = EXERCISES.concat(recordedExerciseNames);
+    for (var i = 0; i < known.length; i++) {
+      if (ExerciseName.isSame(known[i], name)) return known[i];
+    }
+    return name;
   }
 
   // 入力中の種目一覧を描き直す
@@ -241,7 +293,7 @@
   // 選択中の種目名を返す（「その他」のときは入力欄の文字）
   function getSelectedExerciseName() {
     if (exerciseSelect.value === CUSTOM_OPTION_VALUE) {
-      return customExerciseInput.value.trim();
+      return resolveExerciseName(customExerciseInput.value);
     }
     return exerciseSelect.value;
   }
@@ -607,7 +659,7 @@
     }
 
     // --- 種目の選択肢（記録がある種目だけ） ---
-    var names = analytics.getExerciseNames(workouts);
+    var names = analytics.getExerciseNames(workouts, EXERCISES);
     if (names.length === 0) {
       analysisControls.hidden = true;
       showAnalysisMessage('まだ記録がありません。「記録」タブでトレーニングを保存すると、ここに成長グラフが表示されます。');
@@ -783,7 +835,9 @@
     if (viewName === 'history') {
       await renderHistory();
     } else if (viewName === 'record') {
-      // 履歴で記録を削除した場合などに備えて、前回記録を探し直す
+      // 保存・削除・読み込みで記録が変わっているかもしれないので、
+      // 種目の選択肢と前回記録を作り直す
+      await refreshExerciseOptions();
       await updatePreviousRecord();
     } else if (viewName === 'analysis') {
       // 開くたびに最新の記録で集計し直す
@@ -797,9 +851,10 @@
 
   function init() {
     dateInput.value = todayString();
-    setupExerciseSelect();
+    renderExerciseOptions(); // まず定番の種目だけで表示
     renderDraft();
-    updatePreviousRecord();
+    // 記録から種目を集めて選択肢に追加してから、前回記録を探す
+    refreshExerciseOptions().then(updatePreviousRecord);
 
     exerciseSelect.addEventListener('change', handleExerciseSelectChange);
     exerciseSelect.addEventListener('change', updatePreviousRecord);

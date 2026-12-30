@@ -7,8 +7,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
+// analytics.js は種目名のルール（exercise-name.js）を使うので先に読み込む
+require(path.join(__dirname, '..', 'js', 'exercise-name.js'));
 require(path.join(__dirname, '..', 'js', 'analytics.js'));
 const A = globalThis.RepLogAnalytics;
+const N = globalThis.RepLogExerciseName;
 
 // テスト用の記録（保存形式は storage.js と同じ）
 const workouts = [
@@ -102,6 +105,55 @@ test('壊れたセットは無視する／元の記録は書き換えない', ()
   const before = JSON.stringify(data);
   assert.deepEqual(A.buildSeries(data, 'スクワット', 'maxWeight').map((p) => p.value), [80]);
   assert.equal(JSON.stringify(data), before);
+});
+
+// ---------- 種目名のルール（exercise-name.js） ----------
+
+test('種目名：比較用の名前は空白（半角・全角）をすべて取り除く', () => {
+  assert.equal(N.toKey(' ベンチ　プレス '), 'ベンチプレス');
+  assert.equal(N.toKey('\tEZ  バーカール'), 'EZバーカール');
+  assert.equal(N.toKey(null), '');
+});
+
+test('種目名：表示用の名前は前後を削り、間の空白を半角1つにそろえる', () => {
+  assert.equal(N.toDisplayName('　EZ　 バーカール '), 'EZ バーカール');
+  assert.equal(N.toDisplayName('ベンチプレス'), 'ベンチプレス');
+  assert.equal(N.toDisplayName(undefined), '');
+});
+
+test('種目名：空白の違いだけなら同じ、言葉や文字が違えば別', () => {
+  assert.equal(N.isSame('ベンチプレス', ' ベンチ　プレス'), true);
+  assert.equal(N.isSame('ベンチ', 'ベンチプレス'), false);
+  assert.equal(N.isSame('EZバーカール', 'ＥＺバーカール'), false); // 全角英字は統合しない
+  assert.equal(N.isSame('', '　'), false); // 空の名前どうしは同じ扱いにしない
+});
+
+// ---------- 表記揺れのある記録の集計 ----------
+
+const spacedWorkouts = [
+  { id: 's1', date: '2026-11-01', createdAt: '2026-11-01T10:00:00Z', exercises: [
+    { name: 'ベンチ プレス', sets: [{ weight: 40, reps: 8 }] },
+    { name: 'サイドレイズ', sets: [{ weight: 4, reps: 15 }] }
+  ] },
+  { id: 's2', date: '2026-11-05', createdAt: '2026-11-05T10:00:00Z', exercises: [
+    { name: 'ベンチプレス ', sets: [{ weight: 41, reps: 7 }] },
+    { name: 'サイド　レイズ', sets: [{ weight: 5, reps: 15 }] }
+  ] },
+  { id: 's3', date: '2026-11-05', createdAt: '2026-11-05T18:00:00Z', exercises: [
+    { name: '　ベンチプレス', sets: [{ weight: 45, reps: 3 }] }
+  ] }
+];
+
+test('種目一覧：空白だけ違う名前は1つにまとめ、定番があれば定番の名前を使う', () => {
+  assert.deepEqual(A.getExerciseNames(spacedWorkouts, ['ベンチプレス']), ['ベンチプレス', 'サイド レイズ']);
+  // 定番の指定がなければ、一番最近の記録の名前（空白を整えたもの）
+  assert.deepEqual(A.getExerciseNames(spacedWorkouts), ['ベンチプレス', 'サイド レイズ']);
+});
+
+test('集計：空白だけ違う名前の記録も同じ種目のグラフに入る', () => {
+  const s = A.buildSeries(spacedWorkouts, 'ベンチプレス', 'maxWeight');
+  assert.deepEqual(s.map((p) => [p.date, p.value, p.setCount]), [['2026-11-01', 40, 1], ['2026-11-05', 45, 2]]);
+  assert.deepEqual(A.buildSeries(spacedWorkouts, 'サイドレイズ', 'maxWeight').map((p) => p.value), [4, 5]);
 });
 
 test('不明な表示項目はエラー', () => {

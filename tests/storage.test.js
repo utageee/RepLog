@@ -16,6 +16,9 @@ globalThis.localStorage = {
   removeItem: (key) => memory.delete(key)
 };
 
+// storage.js は種目名のルール（exercise-name.js）を使うので先に読み込む
+require(path.join(__dirname, '..', 'js', 'exercise-name.js'));
+
 function loadStorage() {
   const file = path.join(__dirname, '..', 'js', 'storage.js');
   delete require.cache[require.resolve(file)];
@@ -170,6 +173,33 @@ test('前回記録：以前の形式で保存された既存データでも動�
   const record = await storage.getLatestExerciseRecord('ラットプルダウン', '2026-11-09');
   assert.deepEqual(record, { date: '2026-11-03', sets: [{ weight: 40, reps: 10 }] });
   assert.equal((await storage.getWorkouts()).length, 1);
+});
+
+// ---------- 種目名の空白の違い ----------
+
+test('前回記録：空白だけ違う種目名でも同じ種目として見つかる', async () => {
+  memory.clear();
+  // 以前の記録に空白の入った名前があるケース（データを直接置く）
+  memory.set('replog.data.v1', JSON.stringify({ version: 1, workouts: [
+    { id: 'x1', date: '2026-11-01', createdAt: '2026-11-01T10:00:00Z', exercises: [{ name: ' サイド　レイズ ', sets: [{ weight: 5, reps: 15 }] }] }
+  ] }));
+  const storage = loadStorage();
+  const before = memory.get('replog.data.v1');
+  for (const name of ['サイドレイズ', 'サイド レイズ', 'サイドレイズ　']) {
+    const record = await storage.getLatestExerciseRecord(name, '2026-12-01');
+    assert.equal(record && record.date, '2026-11-01', name);
+  }
+  assert.equal(await storage.getLatestExerciseRecord('サイド', '2026-12-01'), null); // 言葉が違えば別の種目
+  assert.equal(await storage.getLatestExerciseRecord('　 ', '2026-12-01'), null);
+  assert.equal(memory.get('replog.data.v1'), before); // 既存データは書き換えない
+});
+
+test('保存：これから保存する記録の種目名は空白を整える', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const saved = await storage.addWorkout({ date: '2026-12-01', exercises: [{ name: '　EZ　 バーカール ', sets: [{ weight: 10, reps: 10 }] }] });
+  assert.equal(saved.exercises[0].name, 'EZ バーカール');
+  assert.equal((await storage.getWorkouts())[0].exercises[0].name, 'EZ バーカール');
 });
 
 // ---------- インポート（importWorkouts） ----------

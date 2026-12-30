@@ -29,6 +29,8 @@
 
   var STORAGE_KEY = 'replog.data.v1';
   var DATA_VERSION = 1;
+  // 種目名のルール（exercise-name.js）。index.html で先に読み込んでおく
+  var ExerciseName = global.RepLogExerciseName;
 
   function createEmptyData() {
     return { version: DATA_VERSION, workouts: [] };
@@ -143,10 +145,15 @@
         throw new Error('種目がありません');
       }
       var data = readData();
+      var exercises = clone(workout.exercises);
+      // これから保存する記録だけ、種目名の空白を整える（既存の記録は変更しない）
+      exercises.forEach(function (exercise) {
+        exercise.name = ExerciseName.toDisplayName(exercise.name);
+      });
       var saved = {
         id: createId(),
         date: workout.date,
-        exercises: clone(workout.exercises),
+        exercises: exercises,
         createdAt: new Date().toISOString()
       };
       data.workouts.push(saved);
@@ -173,7 +180,7 @@
      * @returns {{date: string, sets: Array}|null} 見つからなければ null
      */
     getLatestExerciseRecord: async function (exerciseName, beforeDate) {
-      if (!exerciseName || !/^\d{4}-\d{2}-\d{2}$/.test(beforeDate)) {
+      if (!ExerciseName.toKey(exerciseName) || !/^\d{4}-\d{2}-\d{2}$/.test(beforeDate)) {
         return null;
       }
       // 新しい順に並べて、条件に合う最初の記録を探す
@@ -185,7 +192,9 @@
         var exercises = Array.isArray(workout.exercises) ? workout.exercises : [];
         for (var j = 0; j < exercises.length; j++) {
           var exercise = exercises[j];
-          if (exercise.name === exerciseName && Array.isArray(exercise.sets) && exercise.sets.length > 0) {
+          // 空白の違いだけなら同じ種目として扱う
+          if (exercise && ExerciseName.isSame(exercise.name, exerciseName) &&
+              Array.isArray(exercise.sets) && exercise.sets.length > 0) {
             // コピーを返すので、受け取った側が書き換えても保存データは変わらない
             return clone({ date: workout.date, sets: exercise.sets });
           }
