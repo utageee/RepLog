@@ -175,6 +175,60 @@ test('前回記録：以前の形式で保存された既存データでも動�
   assert.equal((await storage.getWorkouts()).length, 1);
 });
 
+// ---------- 編集（updateWorkout） ----------
+
+test('編集：内容が書き換わり、IDと作成日時は変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const a = await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 40, reps: 8 }] }] });
+  const updated = await storage.updateWorkout(a.id, {
+    date: '2026-11-01',
+    exercises: [{ name: 'ベンチプレス', sets: [{ weight: 42.5, reps: 8 }, { weight: 42.5, reps: 6 }] }, { name: '懸垂', sets: [{ weight: 0, reps: 7 }] }]
+  });
+  assert.equal(updated.id, a.id);
+  assert.equal(updated.createdAt, a.createdAt);
+  const list = await storage.getWorkouts();
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0], updated);
+  assert.deepEqual(list[0].exercises[0].sets, [{ weight: 42.5, reps: 8 }, { weight: 42.5, reps: 6 }]);
+});
+
+test('編集：他の記録は1文字も変わらない・日付を変えると並び順も変わる', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const ex = [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }];
+  const a = await storage.addWorkout({ date: '2026-11-01', exercises: ex });
+  const b = await storage.addWorkout({ date: '2026-11-05', exercises: ex });
+  const c = await storage.addWorkout({ date: '2026-11-09', exercises: ex });
+  await storage.updateWorkout(a.id, { date: '2026-11-20', exercises: ex });
+  const list = await storage.getWorkouts();
+  assert.deepEqual(list.map((w) => w.id), [a.id, c.id, b.id]);
+  assert.deepEqual(list[1], c);
+  assert.deepEqual(list[2], b);
+});
+
+test('編集：種目名の空白を整える', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const a = await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const updated = await storage.updateWorkout(a.id, { date: '2026-11-01', exercises: [{ name: ' サイド　レイズ ', sets: [{ weight: 5, reps: 15 }] }] });
+  assert.equal(updated.exercises[0].name, 'サイド レイズ');
+});
+
+test('編集：内容が正しくない・IDがない場合はエラーで、データは変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const a = await storage.addWorkout({ date: '2026-11-01', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  const before = memory.get('replog.data.v1');
+  await assert.rejects(storage.updateWorkout(a.id, { date: '', exercises: [{ name: 'a', sets: [] }] }), /日付/);
+  await assert.rejects(storage.updateWorkout(a.id, { date: '2026-11-01', exercises: [] }), /種目/);
+  await assert.rejects(
+    storage.updateWorkout('存在しないID', { date: '2026-11-01', exercises: [{ name: 'a', sets: [{ weight: 1, reps: 1 }] }] }),
+    /見つかりません/
+  );
+  assert.equal(memory.get('replog.data.v1'), before);
+});
+
 // ---------- 種目名の空白の違い ----------
 
 test('前回記録：空白だけ違う種目名でも同じ種目として見つかる', async () => {

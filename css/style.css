@@ -287,6 +287,35 @@ select.input-large {
   margin: 0;
 }
 
+/* ---------- 履歴の編集 ---------- */
+.edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--color-black);
+  color: var(--color-white);
+  border-radius: var(--radius);
+  padding: 10px 12px 10px 16px;
+}
+
+.edit-banner-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.edit-banner .btn-small {
+  flex-shrink: 0; /* 狭い画面でもボタンがつぶれないように */
+}
+
+/* 履歴カードの「編集」「削除」ボタンを横に並べる */
+.card-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* ---------- 前回の記録 ---------- */
 .previous-record {
   background: var(--color-gray-100);

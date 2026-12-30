@@ -11,7 +11,7 @@
 - 種目ごとに重量・回数をセット単位で入力（セットの追加・削除）
 - 種目を選ぶと、選択中の日付より前の「前回の記録」を表示し、ボタン1つで入力欄にコピー
 - 1日分のトレーニングを保存（ブラウザの localStorage に保存）
-- 保存した履歴を一覧表示・削除
+- 保存した履歴を一覧表示・編集・削除（編集は記録画面に読み込んで直し、元の記録を上書き）
 - 記録をJSONファイルにエクスポート
 - JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ）
 - 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
@@ -31,7 +31,7 @@
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて

@@ -33,6 +33,11 @@
   var exerciseList = document.getElementById('exercise-list');
   var emptyDraftMessage = document.getElementById('empty-draft-message');
   var saveBtn = document.getElementById('save-btn');
+  var editBanner = document.getElementById('edit-banner');
+  var editBannerText = document.getElementById('edit-banner-text');
+  var cancelEditBtn = document.getElementById('cancel-edit-btn');
+  var SAVE_LABEL_NEW = saveBtn.textContent; // 「この日のトレーニングを保存」
+  var SAVE_LABEL_EDIT = '変更を保存';
   var exportBtn = document.getElementById('export-btn');
   var historyList = document.getElementById('history-list');
   var emptyHistoryMessage = document.getElementById('empty-history-message');
@@ -78,6 +83,9 @@
   // exercises: [{ name: 'ベンチプレス', sets: [{ weight: '60', reps: '10' }] }]
   // 入力欄の値は文字列のまま持ち、保存するときに数値へ変換します。
   var draft = { exercises: [] };
+
+  // 履歴の記録を編集中なら、その記録のID。新しく記録しているときは null
+  var editingWorkoutId = null;
 
   // ---------- 種目名 ----------
   var ExerciseName = window.RepLogExerciseName; // 種目名のルール（exercise-name.js）
@@ -448,7 +456,9 @@
     }
 
     if (exercises.length === 0) {
-      return { ok: false, message: '回数を入力したセットがありません' };
+      var message = '回数を入力したセットがありません';
+      if (editingWorkoutId) message += '（記録を消す場合は履歴の「削除」を使ってください）';
+      return { ok: false, message: message };
     }
     return { ok: true, exercises: exercises };
   }
@@ -466,10 +476,19 @@
 
     saveBtn.disabled = true;
     try {
-      await storage.addWorkout({ date: dateInput.value, exercises: result.exercises });
-      draft = { exercises: [] };
-      renderDraft();
-      showToast('保存しました');
+      var workout = { date: dateInput.value, exercises: result.exercises };
+      if (editingWorkoutId) {
+        // 編集中：元の記録を上書きする
+        await storage.updateWorkout(editingWorkoutId, workout);
+        exitEditMode();
+        showToast('変更を保存しました');
+      } else {
+        // 新しい記録として保存する
+        await storage.addWorkout(workout);
+        draft = { exercises: [] };
+        renderDraft();
+        showToast('保存しました');
+      }
       await showView('history');
     } catch (error) {
       console.error(error);
@@ -515,11 +534,18 @@
               text: workout.exercises.length + '種目 / 合計' + totalSets + 'セット'
             })
           ]),
-          el('button', {
-            className: 'btn btn-small',
-            text: '削除',
-            attrs: { type: 'button', 'data-action': 'delete-workout', 'data-id': workout.id }
-          })
+          el('div', { className: 'card-actions' }, [
+            el('button', {
+              className: 'btn btn-small',
+              text: '編集',
+              attrs: { type: 'button', 'data-action': 'edit-workout', 'data-id': workout.id }
+            }),
+            el('button', {
+              className: 'btn btn-small',
+              text: '削除',
+              attrs: { type: 'button', 'data-action': 'delete-workout', 'data-id': workout.id }
+            })
+          ])
         ])
       ]);
 
@@ -542,18 +568,103 @@
     });
   }
 
+  // 履歴カードのボタン（編集・削除）をまとめて処理
   async function handleHistoryClick(event) {
-    var button = event.target.closest('button[data-action="delete-workout"]');
+    var button = event.target.closest('button[data-action]');
     if (!button) return;
+    var id = button.getAttribute('data-id');
+    var action = button.getAttribute('data-action');
+
+    if (action === 'edit-workout') {
+      await startEdit(id);
+      return;
+    }
+    if (action !== 'delete-workout') return;
+
     if (!confirm('この日の記録を削除しますか？\n（元に戻せません）')) return;
     try {
-      await storage.deleteWorkout(button.getAttribute('data-id'));
+      await storage.deleteWorkout(id);
+      // 編集中の記録を削除したら、編集も終了する
+      if (id === editingWorkoutId) exitEditMode();
       showToast('削除しました');
       await renderHistory();
     } catch (error) {
       console.error(error);
       showToast('削除に失敗しました', true);
     }
+  }
+
+  // ---------- 履歴の編集 ----------
+
+  // 記録を入力欄に読み込んで、編集を始める
+  async function startEdit(id) {
+    if (editingWorkoutId === id) {
+      await showView('record'); // すでに編集中ならそのまま記録画面へ
+      return;
+    }
+    // 新しい記録の入力途中、または別の記録を編集中なら、消えてよいか確認する
+    if (draft.exercises.length > 0 &&
+        !confirm('入力中の内容は消えます。\nこの記録の編集を始めますか？')) {
+      return;
+    }
+    var workouts;
+    try {
+      workouts = await storage.getWorkouts();
+    } catch (error) {
+      console.error(error);
+      showToast('記録の読み込みに失敗しました', true);
+      return;
+    }
+    var workout = workouts.filter(function (w) { return w.id === id; })[0];
+    if (!workout) {
+      showToast('記録が見つかりません', true);
+      return;
+    }
+
+    // 保存済みの記録（数値）を、入力欄用の文字列に変換して読み込む
+    // 重量0（自重）は空欄にする（保存時は0として扱われる）
+    draft = {
+      exercises: workout.exercises.map(function (exercise) {
+        return {
+          name: exercise.name,
+          sets: exercise.sets.map(function (set) {
+            return { weight: set.weight === 0 ? '' : String(set.weight), reps: String(set.reps) };
+          })
+        };
+      })
+    };
+    dateInput.value = workout.date;
+    editingWorkoutId = id;
+    renderEditMode();
+    renderDraft();
+    await showView('record');
+    showToast(formatDateJa(workout.date) + 'の記録を編集します');
+  }
+
+  // 編集を終えて、新しい記録を入力する状態に戻す
+  function exitEditMode() {
+    editingWorkoutId = null;
+    draft = { exercises: [] };
+    dateInput.value = todayString();
+    renderEditMode();
+    renderDraft();
+  }
+
+  // 編集中かどうかに合わせて、帯と保存ボタンの文字を切り替える
+  function renderEditMode() {
+    var editing = Boolean(editingWorkoutId);
+    editBanner.hidden = !editing;
+    if (editing) {
+      editBannerText.textContent = '履歴の記録を編集中';
+    }
+    saveBtn.textContent = editing ? SAVE_LABEL_EDIT : SAVE_LABEL_NEW;
+  }
+
+  async function handleCancelEdit() {
+    if (!confirm('編集をやめますか？\n（変更は保存されません）')) return;
+    exitEditMode();
+    await updatePreviousRecord();
+    showToast('編集をやめました');
   }
 
   // JSONファイルとしてダウンロードさせる
@@ -865,6 +976,7 @@
     exerciseList.addEventListener('click', handleExerciseListClick);
     exerciseList.addEventListener('input', handleExerciseListInput);
     saveBtn.addEventListener('click', handleSave);
+    cancelEditBtn.addEventListener('click', handleCancelEdit);
     historyList.addEventListener('click', handleHistoryClick);
     exportBtn.addEventListener('click', handleExport);
     importBtn.addEventListener('click', function () {

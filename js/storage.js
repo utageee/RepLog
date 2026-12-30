@@ -126,6 +126,22 @@
     ]);
   }
 
+  // 新規保存・編集で共通の入力チェック。保存する種目の配列（コピー）を返す
+  // これから保存する内容だけ、種目名の空白を整える（他の既存記録は変更しない）
+  function prepareExercises(workout) {
+    if (!workout || !/^\d{4}-\d{2}-\d{2}$/.test(workout.date)) {
+      throw new Error('日付が正しくありません');
+    }
+    if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
+      throw new Error('種目がありません');
+    }
+    var exercises = clone(workout.exercises);
+    exercises.forEach(function (exercise) {
+      exercise.name = ExerciseName.toDisplayName(exercise.name);
+    });
+    return exercises;
+  }
+
   var RepLogStorage = {
     /** 保存済みトレーニングを新しい順で全件取得 */
     getWorkouts: async function () {
@@ -138,18 +154,8 @@
      * @returns 保存されたトレーニング（id・作成日時つき）
      */
     addWorkout: async function (workout) {
-      if (!workout || !/^\d{4}-\d{2}-\d{2}$/.test(workout.date)) {
-        throw new Error('日付が正しくありません');
-      }
-      if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
-        throw new Error('種目がありません');
-      }
+      var exercises = prepareExercises(workout);
       var data = readData();
-      var exercises = clone(workout.exercises);
-      // これから保存する記録だけ、種目名の空白を整える（既存の記録は変更しない）
-      exercises.forEach(function (exercise) {
-        exercise.name = ExerciseName.toDisplayName(exercise.name);
-      });
       var saved = {
         id: createId(),
         date: workout.date,
@@ -159,6 +165,33 @@
       data.workouts.push(saved);
       writeData(data);
       return clone(saved);
+    },
+
+    /**
+     * 保存済みのトレーニングを編集する（日付と種目・セットを書き換える）
+     * ・id と作成日時（createdAt）はそのまま残す
+     * ・他の記録には触らない
+     * @param {string} id 編集する記録のID
+     * @param {{date: string, exercises: Array}} workout 新しい内容
+     * @returns 編集後のトレーニング
+     */
+    updateWorkout: async function (id, workout) {
+      var exercises = prepareExercises(workout); // 内容が正しくなければここでエラー（データは変わらない）
+      var data = readData();
+      var target = null;
+      for (var i = 0; i < data.workouts.length; i++) {
+        if (data.workouts[i].id === id) {
+          target = data.workouts[i];
+          break;
+        }
+      }
+      if (!target) {
+        throw new Error('編集する記録が見つかりません（削除された可能性があります）');
+      }
+      target.date = workout.date;
+      target.exercises = exercises;
+      writeData(data);
+      return clone(target);
     },
 
     /** IDを指定してトレーニングを削除 */

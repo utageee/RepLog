@@ -15,6 +15,12 @@
   <main class="app-main">
     <!-- ===== 記録画面 ===== -->
     <section id="view-record" class="view" aria-label="トレーニング記録">
+      <!-- 履歴の記録を編集しているときだけ表示 -->
+      <div id="edit-banner" class="edit-banner" hidden>
+        <p id="edit-banner-text" class="edit-banner-text"></p>
+        <button type="button" id="cancel-edit-btn" class="btn btn-small">編集をやめる</button>
+      </div>
+
       <div class="field">
         <label for="date-input" class="field-label">日付</label>
         <input type="date" id="date-input" class="input-large">
