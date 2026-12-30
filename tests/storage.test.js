@@ -480,6 +480,97 @@ test('最終バックアップ日：読めない値は null として扱い、�
   assert.equal(memory.get('replog.lastBackupAt'), 'こわれた値'); // 失敗しても上書きしない
 });
 
+// ---------- 1件だけ壊れた記録 ----------
+
+const goodA = { id: 'ga', date: '2026-12-01', createdAt: '2026-12-01T10:00:00.000Z', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 40, reps: 8 }] }] };
+const goodB = { id: 'gb', date: '2026-12-05', createdAt: '2026-12-05T10:00:00.000Z', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 42.5, reps: 6 }] }, { name: '懸垂', sets: [{ weight: 0, reps: 7 }] }] };
+const invalidKinds = [
+  null,
+  'ただの文字',
+  { id: 'n1', date: '2026-12-02', exercises: null },
+  { id: 'n2', date: '2026-12-03', exercises: [null] },
+  { id: 'n3', date: '2026-12-04', exercises: [{ name: 'ベンチプレス', sets: '60kg×10' }] },
+  { id: 'n4', date: '2026-12-04', exercises: [{ name: 'ベンチプレス', sets: [{ weight: '60', reps: 10 }] }] },
+  { id: 'n5', date: '12/4', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 60, reps: 10 }] }] },
+  { date: '2026-12-04', exercises: [{ name: 'IDなし', sets: [{ weight: 60, reps: 10 }] }] }
+];
+function seedWithInvalid() {
+  memory.clear();
+  memory.set(KEY, JSON.stringify({ version: 1, workouts: [goodA, ...invalidKinds, goodB] }));
+  return memory.get(KEY);
+}
+
+test('壊れた記録：正常な記録だけを従来どおり返し、壊れた記録は別に取り出せる', async () => {
+  const raw = seedWithInvalid();
+  const storage = loadStorage();
+  assert.deepEqual(await storage.getWorkouts(), [goodB, goodA]);
+  assert.deepEqual(await storage.getInvalidWorkouts(), invalidKinds); // 保存されている形のまま
+  assert.equal(memory.get(KEY), raw); // 読むだけでは何も変えない
+  assert.equal(brokenKeys().length, 0); // データ全体の退避（B）とは別の扱い
+});
+
+test('壊れた記録：正常データだけなら従来と同じ（壊れた記録0件・エクスポートに余分な欄なし）', async () => {
+  memory.clear();
+  memory.set(KEY, JSON.stringify({ version: 1, workouts: [goodA, goodB] }));
+  const storage = loadStorage();
+  assert.deepEqual(await storage.getInvalidWorkouts(), []);
+  const exported = await storage.exportData();
+  assert.deepEqual(Object.keys(exported), ['app', 'version', 'exportedAt', 'workouts']);
+  assert.deepEqual(exported.workouts, [goodB, goodA]);
+});
+
+test('壊れた記録：前回コピーは壊れた記録を飛ばして探す', async () => {
+  seedWithInvalid();
+  const storage = loadStorage();
+  const record = await storage.getLatestExerciseRecord('ベンチプレス', '2026-12-31');
+  assert.equal(record.date, '2026-12-05');
+  const before5 = await storage.getLatestExerciseRecord('ベンチプレス', '2026-12-05');
+  assert.equal(before5.date, '2026-12-01'); // 12/2〜12/4 の壊れた記録は使わない
+});
+
+test('壊れた記録：保存・編集・削除・インポートをしても、壊れた記録は消えずに残る', async () => {
+  seedWithInvalid();
+  const storage = loadStorage();
+  const added = await storage.addWorkout({ date: '2026-12-10', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  await storage.updateWorkout('ga', { date: '2026-12-01', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 41, reps: 8 }] }] });
+  assert.equal(await storage.deleteWorkout('gb'), true);
+  const r = await storage.importWorkouts({ workouts: [{ date: '2026-11-01', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] }] });
+  assert.deepEqual(r, { added: 1, skipped: 0 });
+  assert.deepEqual(await storage.getInvalidWorkouts(), invalidKinds);
+  const valid = await storage.getWorkouts();
+  assert.deepEqual(valid.map((w) => w.date), ['2026-12-10', '2026-12-01', '2026-11-01']);
+  assert.equal(valid.find((w) => w.id === 'ga').exercises[0].sets[0].weight, 41);
+  assert.ok(valid.some((w) => w.id === added.id));
+});
+
+test('壊れた記録：壊れた記録は編集できず、そのIDの新しい記録も作られない', async () => {
+  seedWithInvalid();
+  const storage = loadStorage();
+  await assert.rejects(
+    storage.updateWorkout('n3', { date: '2026-12-04', exercises: [{ name: 'ベンチプレス', sets: [{ weight: 60, reps: 10 }] }] }),
+    /見つかりません/
+  );
+  // 壊れた記録と同じIDを持つ記録をインポートしても、IDがぶつからない
+  await storage.importWorkouts({ workouts: [{ id: 'n3', date: '2026-11-20', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 5 }] }] }] });
+  const ids = JSON.parse(memory.get(KEY)).workouts.filter((w) => w && w.id).map((w) => w.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(await storage.getInvalidWorkouts(), invalidKinds);
+});
+
+test('壊れた記録：エクスポートは正常な記録と壊れた記録を分け、そのファイルで復元できる', async () => {
+  seedWithInvalid();
+  const storage = loadStorage();
+  const file = JSON.parse(JSON.stringify(await storage.exportData()));
+  assert.deepEqual(file.workouts, [goodB, goodA]);
+  assert.deepEqual(file.invalidWorkouts, invalidKinds);
+  // 空のブラウザに復元：正常な記録はすべて戻り、エラーにならない
+  memory.clear();
+  const fresh = loadStorage();
+  assert.deepEqual(await fresh.importWorkouts(file), { added: 2, skipped: 0 });
+  assert.deepEqual(await fresh.getWorkouts(), [goodB, goodA]);
+  assert.deepEqual(await fresh.getInvalidWorkouts(), []); // 壊れた記録はファイルに残るだけで、アプリには戻さない
+});
+
 test('壊れたデータがあっても動き、元データは退避される', async () => {
   memory.clear();
   memory.set('replog.data.v1', '{壊れたJSON');

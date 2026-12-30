@@ -15,6 +15,7 @@
 - 記録をJSONファイルにエクスポート（履歴画面に最終バックアップ日を表示。7日以上たつか未バックアップなら注意を表示）
 - JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ）
 - 保存データが壊れていた場合は元データを別の場所に退避し、履歴画面の警告からテキストファイルとして保存できる（同じ内容は重複して退避しない・自動では削除しない）
+- 一部の記録だけ形式が正しくない場合は、その記録を消さずに残したまま履歴・分析・前回の記録から外し、履歴画面に件数を表示する。注意欄からJSONファイルとして保存でき、エクスポートでは別の欄（`invalidWorkouts`）に入る（読み込み時はこの欄を使わない）
 - 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
   - 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算
   - グラフ描画には Chart.js（CDNから読み込み）を使用。オフライン時はグラフの代わりに数値の一覧のみ表示
@@ -32,7 +33,7 @@
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて

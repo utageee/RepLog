@@ -152,6 +152,23 @@
     };
   }
 
+  // ---------- 壊れた記録の判定 ----------
+  // 記録1件が正常な形か。インポートと同じ基準に加えて、編集・削除に必要なIDがあること
+  // 壊れた記録は画面には渡さないが、保存データからは消さない
+  function isValidWorkout(workout) {
+    if (!workout || typeof workout.id !== 'string' || !workout.id) return false;
+    try {
+      normalizeImportedWorkout(workout, 0);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function validOnly(workouts) {
+    return workouts.filter(isValidWorkout);
+  }
+
   // 「日付＋種目＋セット」が同じなら同じ記録とみなすための文字列
   function workoutContentKey(workout) {
     return JSON.stringify([
@@ -179,9 +196,18 @@
   }
 
   var RepLogStorage = {
-    /** 保存済みトレーニングを新しい順で全件取得 */
+    /** 保存済みトレーニングを新しい順で全件取得（壊れた記録は含めない） */
     getWorkouts: async function () {
-      return clone(sortNewestFirst(readData().workouts));
+      return clone(sortNewestFirst(validOnly(readData().workouts)));
+    },
+
+    /**
+     * 壊れていて表示できない記録の一覧（保存されている形のまま）。読むだけで、削除はしない
+     */
+    getInvalidWorkouts: async function () {
+      return clone(readData().workouts.filter(function (w) {
+        return !isValidWorkout(w);
+      }));
     },
 
     /**
@@ -216,8 +242,10 @@
       var data = readData();
       var target = null;
       for (var i = 0; i < data.workouts.length; i++) {
-        if (data.workouts[i].id === id) {
-          target = data.workouts[i];
+        var w = data.workouts[i];
+        // 編集できるのは正常な記録だけ（壊れた記録が混ざっていても止まらない）
+        if (isValidWorkout(w) && w.id === id) {
+          target = w;
           break;
         }
       }
@@ -235,7 +263,7 @@
       var data = readData();
       var before = data.workouts.length;
       data.workouts = data.workouts.filter(function (w) {
-        return w.id !== id;
+        return !(w && w.id === id); // 壊れた記録（null など）が混ざっていても止まらない
       });
       writeData(data);
       return data.workouts.length < before; // 削除できたら true
@@ -253,7 +281,7 @@
         return null;
       }
       // 新しい順に並べて、条件に合う最初の記録を探す
-      var workouts = sortNewestFirst(readData().workouts);
+      var workouts = sortNewestFirst(validOnly(readData().workouts)); // 壊れた記録は使わない
       for (var i = 0; i < workouts.length; i++) {
         var workout = workouts[i];
         // "YYYY-MM-DD" 形式の文字列は、そのまま大小比較すると日付の前後比較になる
@@ -296,8 +324,13 @@
       var usedIds = {};
       var usedKeys = {};
       data.workouts.forEach(function (w) {
+        if (!isValidWorkout(w)) {
+          // 壊れた記録はそのまま残す。IDがあれば、新しい記録と同じIDにならないよう予約だけする
+          if (w && typeof w.id === 'string' && w.id) usedIds[w.id] = true;
+          return;
+        }
         usedIds[w.id] = true;
-        if (Array.isArray(w.exercises)) usedKeys[workoutContentKey(w)] = true;
+        usedKeys[workoutContentKey(w)] = true;
       });
 
       var added = 0;
@@ -366,12 +399,17 @@
     /** エクスポート用にデータ全体を取得 */
     exportData: async function () {
       var data = readData();
-      return {
+      var result = {
         app: 'RepLog',
         version: data.version,
         exportedAt: new Date().toISOString(),
-        workouts: sortNewestFirst(data.workouts)
+        // 正常な記録。この部分だけでインポート（復元）できる
+        workouts: sortNewestFirst(validOnly(data.workouts))
       };
+      // 壊れた記録は別の欄に、保存されている形のまま入れる（インポートでは読み飛ばされる）
+      var invalid = data.workouts.filter(function (w) { return !isValidWorkout(w); });
+      if (invalid.length > 0) result.invalidWorkouts = invalid;
+      return result;
     }
   };
 

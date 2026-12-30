@@ -53,6 +53,9 @@
   var backupStatusText = document.getElementById('backup-status-text');
   var backupStatusHint = document.getElementById('backup-status-hint');
   var BACKUP_WARNING_DAYS = 7; // この日数以上バックアップしていなければ注意を出す
+  var invalidWarning = document.getElementById('invalid-warning');
+  var invalidWarningTitle = document.getElementById('invalid-warning-title');
+  var invalidDownloadBtn = document.getElementById('invalid-download-btn');
   var brokenWarning = document.getElementById('broken-warning');
   var brokenBackupList = document.getElementById('broken-backup-list');
   var importBtn = document.getElementById('import-btn');
@@ -529,7 +532,8 @@
       return;
     }
     await renderBrokenWarning();
-    await renderBackupStatus(workouts.length);
+    var invalidCount = await renderInvalidWarning();
+    await renderBackupStatus(workouts.length + invalidCount);
 
     emptyHistoryMessage.hidden = workouts.length > 0;
 
@@ -761,6 +765,45 @@
     }
   }
 
+  // ---------- 表示できない（形式が正しくない）記録 ----------
+
+  // 表示できない記録があれば、履歴画面に件数と「ファイルに保存」ボタンを出す
+  async function renderInvalidWarning() {
+    var invalid = [];
+    try {
+      invalid = await storage.getInvalidWorkouts();
+    } catch (error) {
+      console.error(error);
+    }
+    invalidWarning.hidden = invalid.length === 0;
+    invalidWarningTitle.textContent = '注意：表示できない記録が' + invalid.length + '件あります';
+    return invalid.length;
+  }
+
+  // 表示できない記録を、保存されている形のままJSONファイルとしてダウンロードする
+  async function handleInvalidDownload() {
+    try {
+      var invalid = await storage.getInvalidWorkouts();
+      if (invalid.length === 0) {
+        showToast('表示できない記録はありません', true);
+        return;
+      }
+      var now = new Date().toISOString();
+      var file = {
+        app: 'RepLog',
+        type: 'invalid-workouts',
+        note: '形式が正しくないため、アプリで表示できなかった記録です（保存されていた形のまま）',
+        savedAt: now,
+        invalidWorkouts: invalid
+      };
+      downloadFile('replog-invalid-' + formatDateTimeForFile(now) + '.json', JSON.stringify(file, null, 2), 'application/json');
+      showToast('表示できない記録' + invalid.length + '件をファイルに保存しました');
+    } catch (error) {
+      console.error(error);
+      showToast('ファイルに保存できませんでした', true);
+    }
+  }
+
   // ---------- 最終バックアップ日 ----------
 
   // 指定した日時から今日まで、カレンダー上で何日たったか（端末の現地時間で数える）
@@ -817,13 +860,17 @@
   async function handleExport() {
     try {
       var data = await storage.exportData();
-      if (data.workouts.length === 0) {
+      var invalidCount = data.invalidWorkouts ? data.invalidWorkouts.length : 0;
+      if (data.workouts.length === 0 && invalidCount === 0) {
         showToast('エクスポートする記録がありません', true);
         return;
       }
       var json = JSON.stringify(data, null, 2);
       downloadFile('replog-' + todayString() + '.json', json, 'application/json');
-      showToast(data.workouts.length + '件の記録をエクスポートしました');
+      showToast(
+        data.workouts.length + '件の記録をエクスポートしました' +
+        (invalidCount ? '（表示できない記録' + invalidCount + '件も別の欄に保存）' : '')
+      );
       // バックアップした日時を記録して表示を更新（失敗してもエクスポート自体は完了している）
       try {
         await storage.setLastBackupAt();
@@ -1123,6 +1170,7 @@
     historyList.addEventListener('click', handleHistoryClick);
     exportBtn.addEventListener('click', handleExport);
     brokenBackupList.addEventListener('click', handleBrokenBackupClick);
+    invalidDownloadBtn.addEventListener('click', handleInvalidDownload);
     importBtn.addEventListener('click', function () {
       importFileInput.click(); // 見えないファイル選択欄を開く
     });

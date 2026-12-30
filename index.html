@@ -56,6 +56,13 @@
         <p class="broken-warning-text">保存データが壊れていたため、元のデータを別の場所に退避しました。退避したデータは自動では削除されません。下のボタンでファイルに保存し、大切に保管してください。</p>
         <div id="broken-backup-list"></div>
       </div>
+      <!-- 形式が正しくない記録があるときだけ表示 -->
+      <div id="invalid-warning" class="broken-warning" role="alert" hidden>
+        <p id="invalid-warning-title" class="broken-warning-title"></p>
+        <p class="broken-warning-text">形式が正しくない記録があるため、履歴・分析・前回の記録では使わずに飛ばしています。記録は削除していません。下のボタンでファイルに保存しておくと、あとで内容を確認できます。</p>
+        <button type="button" id="invalid-download-btn" class="btn btn-secondary btn-block">表示できない記録をファイルに保存</button>
+      </div>
+
       <!-- 最後にバックアップ（エクスポート）した日 -->
       <div id="backup-status" class="backup-status" hidden>
         <p id="backup-status-text" class="backup-status-text"></p>
