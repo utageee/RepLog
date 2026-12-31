@@ -23,6 +23,9 @@
        }
      ]
    }
+
+   体重記録は筋トレ記録とは別のキー（replog.bodyweight.v1）に保存します。
+   形は下の「体重記録」の部分を参照してください。
    ========================================================= */
 (function (global) {
   'use strict';
@@ -50,7 +53,7 @@
       return data;
     } catch (error) {
       // 壊れたデータは消さずに別の場所へ退避してから、空の状態で始める
-      backupBrokenData(raw);
+      backupBrokenData(raw, BROKEN_PREFIX);
       console.error('保存データを読み込めませんでした。退避しました。', error);
       return createEmptyData();
     }
@@ -64,15 +67,16 @@
   var LAST_BACKUP_KEY = 'replog.lastBackupAt';
 
   // 退避済みデータの保存名（キー）の一覧を、古い順に返す
-  function listBrokenKeys() {
+  // prefix：どのデータの退避か（筋トレ記録なら BROKEN_PREFIX、体重なら WEIGHT_BROKEN_PREFIX）
+  function listBrokenKeys(prefix) {
     var storageArea = global.localStorage;
     var keys = [];
     for (var i = 0; i < storageArea.length; i++) {
       var key = storageArea.key(i);
-      if (key && key.indexOf(BROKEN_PREFIX) === 0) keys.push(key);
+      if (key && key.indexOf(prefix) === 0) keys.push(key);
     }
     return keys.sort(function (a, b) {
-      return Number(a.slice(BROKEN_PREFIX.length)) - Number(b.slice(BROKEN_PREFIX.length));
+      return Number(a.slice(prefix.length)) - Number(b.slice(prefix.length));
     });
   }
 
@@ -80,13 +84,13 @@
   // ・まったく同じ内容がすでに退避されていれば、新しく退避しない（重複防止）
   // ・退避できなかったらエラーにする。読み込みがエラーになれば、その後の保存処理も止まるので、
   //   壊れた元データが新しいデータで上書きされて失われることがない
-  function backupBrokenData(raw) {
-    var alreadySaved = listBrokenKeys().some(function (key) {
+  function backupBrokenData(raw, prefix) {
+    var alreadySaved = listBrokenKeys(prefix).some(function (key) {
       return global.localStorage.getItem(key) === raw;
     });
     if (alreadySaved) return;
     try {
-      global.localStorage.setItem(BROKEN_PREFIX + Date.now(), raw);
+      global.localStorage.setItem(prefix + Date.now(), raw);
     } catch (error) {
       throw new Error('壊れた保存データを退避できませんでした。データを守るため処理を中止しました（' + error.message + '）');
     }
@@ -193,6 +197,104 @@
       exercise.name = ExerciseName.toDisplayName(exercise.name);
     });
     return exercises;
+  }
+
+  // =========================================================
+  // 体重記録（筋トレ記録とは別の場所に保存する）
+  // ---------------------------------------------------------
+  // 保存するデータの形（キー：replog.bodyweight.v1）:
+  // {
+  //   version: 1,
+  //   entries: [
+  //     { id: "lq3x9a-4f2k", date: "2026-12-31", weight: 65.4,
+  //       createdAt: "2026-12-31T05:00:00.000Z", updatedAt: "2026-12-31T05:00:00.000Z" }
+  //   ]
+  // }
+  // ・1日につき1件（同じ日付は更新する）
+  // ・記録のない日はデータを作らない（0kg として扱わない）
+  // =========================================================
+  var WEIGHT_STORAGE_KEY = 'replog.bodyweight.v1';
+  var WEIGHT_DATA_VERSION = 1;
+  var WEIGHT_BROKEN_PREFIX = WEIGHT_STORAGE_KEY + '.broken.';
+  var WEIGHT_MIN = 20;
+  var WEIGHT_MAX = 300;
+
+  function createEmptyWeightData() {
+    return { version: WEIGHT_DATA_VERSION, entries: [] };
+  }
+
+  // 体重データ全体を読み込む。壊れていたら筋トレ記録と同じように退避してから空で始める
+  function readWeightData() {
+    var raw = global.localStorage.getItem(WEIGHT_STORAGE_KEY);
+    if (!raw) {
+      return createEmptyWeightData();
+    }
+    try {
+      var data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.entries)) {
+        throw new Error('体重データの形式が正しくありません');
+      }
+      return data;
+    } catch (error) {
+      backupBrokenData(raw, WEIGHT_BROKEN_PREFIX);
+      console.error('体重データを読み込めませんでした。退避しました。', error);
+      return createEmptyWeightData();
+    }
+  }
+
+  function writeWeightData(data) {
+    global.localStorage.setItem(WEIGHT_STORAGE_KEY, JSON.stringify(data));
+  }
+
+  // 体重の値をチェックする。正しければ小数第1位にそろえた数値を返し、だめならエラー
+  // ・小数第2位以上がある値（例：65.25）は勝手に丸めずエラーにする
+  function checkWeight(weight) {
+    if (typeof weight !== 'number' || !Number.isFinite(weight)) {
+      throw new Error('体重を数字で入力してください');
+    }
+    if (weight < WEIGHT_MIN || weight > WEIGHT_MAX) {
+      throw new Error('体重は' + WEIGHT_MIN + '.0〜' + WEIGHT_MAX + '.0kgの範囲で入力してください');
+    }
+    var tenTimes = Math.round(weight * 10);
+    if (Math.abs(weight * 10 - tenTimes) > 1e-6) {
+      throw new Error('体重は小数第1位まで入力してください（例：65.4）');
+    }
+    return tenTimes / 10;
+  }
+
+  function checkDate(date) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new Error('日付が正しくありません');
+    }
+    return date;
+  }
+
+  // 体重記録1件が正常な形か。壊れた記録は画面には渡さないが、保存データからは消さない
+  function isValidWeightEntry(entry) {
+    if (!entry || typeof entry.id !== 'string' || !entry.id) return false;
+    try {
+      checkDate(entry.date);
+      checkWeight(entry.weight);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // 日付の新しい順に並べる（同じ日付は1件だけの決まりなので、日付だけで並べる）
+  function sortWeightsNewestFirst(entries) {
+    return entries.slice().sort(function (a, b) {
+      if (a.date === b.date) return 0;
+      return a.date < b.date ? 1 : -1;
+    });
+  }
+
+  // 指定した日付の（正常な）体重記録を探す。なければ null
+  function findWeightByDate(entries, date) {
+    for (var i = 0; i < entries.length; i++) {
+      if (isValidWeightEntry(entries[i]) && entries[i].date === date) return entries[i];
+    }
+    return null;
   }
 
   var RepLogStorage = {
@@ -358,18 +460,116 @@
       return { added: added, skipped: skipped };
     },
 
+    // ---------- 体重記録 ----------
+
+    /** 体重記録を日付の新しい順で全件取得（壊れた記録は含めない） */
+    getBodyWeights: async function () {
+      return clone(sortWeightsNewestFirst(readWeightData().entries.filter(isValidWeightEntry)));
+    },
+
+    /** 壊れていて使えない体重記録の一覧（保存されている形のまま）。読むだけで、削除はしない */
+    getInvalidBodyWeights: async function () {
+      return clone(readWeightData().entries.filter(function (entry) {
+        return !isValidWeightEntry(entry);
+      }));
+    },
+
+    /**
+     * 指定した日付の体重記録を1件取得（読むだけ）
+     * @returns 体重記録、なければ null
+     */
+    getBodyWeightByDate: async function (date) {
+      var found = findWeightByDate(readWeightData().entries, date);
+      return found ? clone(found) : null;
+    },
+
+    /**
+     * その日の体重を保存する。同じ日付の記録がなければ追加し、あれば体重を更新する
+     * @param {{date: string, weight: number}} input
+     * @returns {{entry: Object, created: boolean}} 保存した記録と、新しく追加したか（false なら更新）
+     */
+    saveBodyWeight: async function (input) {
+      var date = checkDate(input && input.date); // 正しくなければここでエラー（データは変わらない）
+      var weight = checkWeight(input.weight);
+      var data = readWeightData();
+      var now = new Date().toISOString();
+      var existing = findWeightByDate(data.entries, date);
+      if (existing) {
+        existing.weight = weight;
+        existing.updatedAt = now;
+        writeWeightData(data);
+        return { entry: clone(existing), created: false };
+      }
+      var entry = { id: createId(), date: date, weight: weight, createdAt: now, updatedAt: now };
+      data.entries.push(entry);
+      writeWeightData(data);
+      return { entry: clone(entry), created: true };
+    },
+
+    /**
+     * 保存済みの体重記録を編集する（日付も変えられる）
+     * ・変更先の日付に別の記録があればエラー（1日1件の決まりを守るため。何も変えない）
+     * ・id と作成日時（createdAt）はそのまま残す
+     */
+    updateBodyWeight: async function (id, input) {
+      var date = checkDate(input && input.date);
+      var weight = checkWeight(input.weight);
+      var data = readWeightData();
+      var target = null;
+      for (var i = 0; i < data.entries.length; i++) {
+        if (isValidWeightEntry(data.entries[i]) && data.entries[i].id === id) {
+          target = data.entries[i];
+          break;
+        }
+      }
+      if (!target) {
+        throw new Error('編集する体重記録が見つかりません（削除された可能性があります）');
+      }
+      var sameDate = findWeightByDate(data.entries, date);
+      if (sameDate && sameDate !== target) {
+        throw new Error('その日の体重はすでに記録されています');
+      }
+      target.date = date;
+      target.weight = weight;
+      target.updatedAt = new Date().toISOString();
+      writeWeightData(data);
+      return clone(target);
+    },
+
+    /** IDを指定して体重記録を削除。削除できたら true */
+    deleteBodyWeight: async function (id) {
+      var data = readWeightData();
+      var before = data.entries.length;
+      data.entries = data.entries.filter(function (entry) {
+        return !(entry && entry.id === id); // 壊れた記録（null など）が混ざっていても止まらない
+      });
+      if (data.entries.length === before) return false; // 見つからなければ何も書き込まない
+      writeWeightData(data);
+      return true;
+    },
+
     /**
      * 退避されている壊れたデータの一覧（古い順）。読むだけで、削除はしない
-     * @returns [{ key: 保存名, savedAt: 退避した日時（ISO形式）または null, content: 元の文字そのまま }]
+     * 筋トレ記録と体重記録、両方の退避データを含む
+     * @returns [{ key: 保存名, kind: 'workouts' または 'bodyWeights',
+     *             savedAt: 退避した日時（ISO形式）または null, content: 元の文字そのまま }]
      */
     getBrokenBackups: async function () {
-      return listBrokenKeys().map(function (key) {
-        var time = Number(key.slice(BROKEN_PREFIX.length));
-        return {
-          key: key,
-          savedAt: Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null,
-          content: global.localStorage.getItem(key)
+      function toBackup(prefix, kind) {
+        return function (key) {
+          var time = Number(key.slice(prefix.length));
+          return {
+            key: key,
+            kind: kind,
+            savedAt: Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null,
+            content: global.localStorage.getItem(key)
+          };
         };
+      }
+      var list = listBrokenKeys(BROKEN_PREFIX).map(toBackup(BROKEN_PREFIX, 'workouts'))
+        .concat(listBrokenKeys(WEIGHT_BROKEN_PREFIX).map(toBackup(WEIGHT_BROKEN_PREFIX, 'bodyWeights')));
+      return list.sort(function (a, b) {
+        return (a.savedAt || '') < (b.savedAt || '') ? -1 : (a.savedAt || '') > (b.savedAt || '') ? 1 : 0;
       });
     },
 

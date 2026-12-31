@@ -587,6 +587,216 @@ test('壊れたデータがあっても動き、元データは退避される',
   assert.equal(memory.get(backupKeys[0]), '{壊れたJSON');
 });
 
+// ---------- 体重記録 ----------
+
+const WKEY = 'replog.bodyweight.v1';
+const weightBrokenKeys = () => [...memory.keys()].filter((k) => k.startsWith(WKEY + '.broken.'));
+// 筋トレ記録が入った状態を作る（体重の操作で変わらないことを確かめるため）
+function seedWorkoutsForWeightTest() {
+  memory.clear();
+  memory.set(KEY, JSON.stringify({ version: 1, workouts: [goodA, goodB] }));
+  return memory.get(KEY);
+}
+
+test('体重：最初は0件。保存すると別の場所に入り、筋トレ記録は1文字も変わらない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  const storage = loadStorage();
+  assert.deepEqual(await storage.getBodyWeights(), []);
+  const r = await storage.saveBodyWeight({ date: '2026-12-30', weight: 65.4 });
+  assert.equal(r.created, true);
+  assert.equal(r.entry.date, '2026-12-30');
+  assert.equal(r.entry.weight, 65.4);
+  assert.ok(r.entry.id && r.entry.createdAt && r.entry.updatedAt);
+  const saved = JSON.parse(memory.get(WKEY));
+  assert.equal(saved.version, 1);
+  assert.equal(saved.entries.length, 1);
+  assert.equal(memory.get(KEY), workoutsRaw);
+  assert.deepEqual(await storage.getWorkouts(), [goodB, goodA]);
+});
+
+test('体重：同じ日付に保存すると1件のまま更新される（id・作成日時はそのまま）', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const first = await storage.saveBodyWeight({ date: '2026-12-30', weight: 65.4 });
+  const second = await storage.saveBodyWeight({ date: '2026-12-30', weight: 64.9 });
+  assert.equal(second.created, false);
+  assert.equal(second.entry.id, first.entry.id);
+  assert.equal(second.entry.createdAt, first.entry.createdAt);
+  const list = await storage.getBodyWeights();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].weight, 64.9);
+  assert.equal((await storage.getBodyWeightByDate('2026-12-30')).weight, 64.9);
+  assert.equal(await storage.getBodyWeightByDate('2026-12-29'), null);
+});
+
+test('体重：日付の新しい順に返し、戻り値を書き換えても保存データは変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-28', weight: 66 });
+  await storage.saveBodyWeight({ date: '2026-12-31', weight: 65.5 });
+  await storage.saveBodyWeight({ date: '2026-11-03', weight: 67.2 });
+  const list = await storage.getBodyWeights();
+  assert.deepEqual(list.map((e) => e.date), ['2026-12-31', '2026-12-28', '2026-11-03']);
+  list[0].weight = 999;
+  assert.equal((await storage.getBodyWeights())[0].weight, 65.5);
+});
+
+test('体重：正しくない値はエラーになり、何も保存しない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-30', weight: 65 });
+  const before = memory.get(WKEY);
+  const bad = [
+    [{ date: '2026-12-30', weight: 65.25 }, /小数第1位まで/],
+    [{ date: '2026-12-30', weight: 19.9 }, /20\.0〜300\.0kg/],
+    [{ date: '2026-12-30', weight: 300.1 }, /20\.0〜300\.0kg/],
+    [{ date: '2026-12-30', weight: 0 }, /20\.0〜300\.0kg/],
+    [{ date: '2026-12-30', weight: '65' }, /数字で/],
+    [{ date: '2026-12-30', weight: NaN }, /数字で/],
+    [{ date: '2026-12-30' }, /数字で/],
+    [{ date: '12/30', weight: 65 }, /日付が正しくありません/],
+    [null, /日付が正しくありません/]
+  ];
+  for (const [input, message] of bad) {
+    await assert.rejects(storage.saveBodyWeight(input), message);
+  }
+  assert.equal(memory.get(WKEY), before);
+});
+
+test('体重：境界の値と小数第1位は保存できる（計算の誤差で弾かない）', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-01', weight: 20 });
+  await storage.saveBodyWeight({ date: '2026-12-02', weight: 300 });
+  await storage.saveBodyWeight({ date: '2026-12-03', weight: 0.1 + 65.2 }); // 65.30000000000001 になる計算
+  await storage.saveBodyWeight({ date: '2026-12-04', weight: 72.3 });
+  const byDate = Object.fromEntries((await storage.getBodyWeights()).map((e) => [e.date, e.weight]));
+  assert.deepEqual(byDate, { '2026-12-01': 20, '2026-12-02': 300, '2026-12-03': 65.3, '2026-12-04': 72.3 });
+});
+
+test('体重：編集で体重と日付を変えられる。変更先の日付に記録があればエラーで何も変えない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const a = (await storage.saveBodyWeight({ date: '2026-12-01', weight: 66 })).entry;
+  await storage.saveBodyWeight({ date: '2026-12-02', weight: 65.8 });
+  const edited = await storage.updateBodyWeight(a.id, { date: '2026-12-03', weight: 65.6 });
+  assert.equal(edited.id, a.id);
+  assert.equal(edited.createdAt, a.createdAt);
+  assert.deepEqual((await storage.getBodyWeights()).map((e) => [e.date, e.weight]), [['2026-12-03', 65.6], ['2026-12-02', 65.8]]);
+  // 同じ日付のままの編集はできる
+  await storage.updateBodyWeight(a.id, { date: '2026-12-03', weight: 65.5 });
+  const before = memory.get(WKEY);
+  await assert.rejects(storage.updateBodyWeight(a.id, { date: '2026-12-02', weight: 65 }), /すでに記録されています/);
+  await assert.rejects(storage.updateBodyWeight('ないID', { date: '2026-12-09', weight: 65 }), /見つかりません/);
+  await assert.rejects(storage.updateBodyWeight(a.id, { date: '2026-12-03', weight: 65.55 }), /小数第1位まで/);
+  assert.equal(memory.get(WKEY), before);
+});
+
+test('体重：削除できる。見つからないIDなら false で何も書き込まない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  const storage = loadStorage();
+  const a = (await storage.saveBodyWeight({ date: '2026-12-01', weight: 66 })).entry;
+  await storage.saveBodyWeight({ date: '2026-12-02', weight: 65.8 });
+  assert.equal(await storage.deleteBodyWeight(a.id), true);
+  assert.deepEqual((await storage.getBodyWeights()).map((e) => e.date), ['2026-12-02']);
+  const before = memory.get(WKEY);
+  assert.equal(await storage.deleteBodyWeight('ないID'), false);
+  assert.equal(memory.get(WKEY), before);
+  assert.equal(memory.get(KEY), workoutsRaw); // 筋トレ記録は変わらない
+});
+
+test('体重：筋トレ記録の保存・編集・削除・インポートをしても、体重記録は変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-01', weight: 66 });
+  const weightRaw = memory.get(WKEY);
+  const w = await storage.addWorkout({ date: '2026-12-10', exercises: [{ name: 'スクワット', sets: [{ weight: 80, reps: 5 }] }] });
+  await storage.updateWorkout(w.id, { date: '2026-12-10', exercises: [{ name: 'スクワット', sets: [{ weight: 85, reps: 5 }] }] });
+  await storage.importWorkouts({ workouts: [{ date: '2026-11-01', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] }] });
+  await storage.deleteWorkout(w.id);
+  await storage.exportData();
+  assert.equal(memory.get(WKEY), weightRaw);
+});
+
+test('体重：壊れた記録が混ざっていても、正常な記録だけ使い、壊れた記録は消さずに残す', async () => {
+  memory.clear();
+  const broken = [null, { id: 'b1', date: '2026-12-05', weight: '65' }, { id: 'b2', date: '12/6', weight: 65 }, { date: '2026-12-07', weight: 65 }];
+  const good = { id: 'g1', date: '2026-12-01', weight: 66, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' };
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: [broken[0], good, broken[1], broken[2], broken[3]] }));
+  const raw = memory.get(WKEY);
+  const storage = loadStorage();
+  assert.deepEqual(await storage.getBodyWeights(), [good]);
+  assert.deepEqual(await storage.getInvalidBodyWeights(), broken);
+  assert.equal(memory.get(WKEY), raw); // 読むだけでは変えない
+  // 壊れた記録と同じ日付（12/5）にも新しく保存でき、壊れた記録は残る
+  await storage.saveBodyWeight({ date: '2026-12-05', weight: 65.1 });
+  await storage.updateBodyWeight('g1', { date: '2026-12-01', weight: 66.2 });
+  await assert.rejects(storage.updateBodyWeight('b1', { date: '2026-12-05', weight: 65 }), /見つかりません/);
+  await storage.deleteBodyWeight('ないID');
+  assert.deepEqual(await storage.getInvalidBodyWeights(), broken);
+  assert.deepEqual((await storage.getBodyWeights()).map((e) => [e.date, e.weight]), [['2026-12-05', 65.1], ['2026-12-01', 66.2]]);
+  assert.equal(weightBrokenKeys().length, 0); // データ全体の退避とは別の扱い
+});
+
+test('体重：データ全体が壊れていたら退避し、警告用の一覧に「体重」として出る。自動では消えない', async () => {
+  memory.clear();
+  const workoutsRaw = JSON.stringify({ version: 1, workouts: [goodA] });
+  memory.set(KEY, workoutsRaw);
+  memory.set(WKEY, '{"version":1,"entries":[{"id":"x","date":"2026-12-0');
+  const storage = loadStorage();
+  await quietly(async () => {
+    assert.deepEqual(await storage.getBodyWeights(), []);
+    await storage.getBodyWeights(); // 何度読んでも退避は1つ
+    assert.equal(weightBrokenKeys().length, 1);
+    assert.equal(memory.get(weightBrokenKeys()[0]), '{"version":1,"entries":[{"id":"x","date":"2026-12-0');
+    const backups = await storage.getBrokenBackups();
+    assert.equal(backups.length, 1);
+    assert.equal(backups[0].kind, 'bodyWeights');
+    assert.equal(backups[0].content, '{"version":1,"entries":[{"id":"x","date":"2026-12-0');
+    // 壊れた後も新しく保存でき、退避データは残る。筋トレ記録には影響しない
+    await storage.saveBodyWeight({ date: '2026-12-31', weight: 65 });
+    assert.equal((await storage.getBodyWeights()).length, 1);
+    assert.equal(weightBrokenKeys().length, 1);
+    assert.equal(brokenKeys().length, 0);
+    assert.equal(memory.get(KEY), workoutsRaw);
+  });
+});
+
+test('体重：形が違うデータ（entries が配列でない）も退避してから空で始める', async () => {
+  memory.clear();
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: 'こわれた' }));
+  const storage = loadStorage();
+  await quietly(async () => {
+    assert.deepEqual(await storage.getBodyWeights(), []);
+    assert.equal(weightBrokenKeys().length, 1);
+  });
+});
+
+test('体重：退避に失敗したら処理を止め、壊れた体重データを上書きしない', async () => {
+  memory.clear();
+  memory.set(WKEY, '{壊れた体重');
+  const storage = loadStorage();
+  failSetItem = (key) => key.startsWith(WKEY + '.broken.');
+  try {
+    await quietly(async () => {
+      await assert.rejects(storage.saveBodyWeight({ date: '2026-12-31', weight: 65 }), /退避できませんでした/);
+    });
+  } finally {
+    failSetItem = null;
+  }
+  assert.equal(memory.get(WKEY), '{壊れた体重');
+});
+
+test('退避一覧：筋トレと体重の退避データを古い順にまとめて返す（種類つき）', async () => {
+  memory.clear();
+  memory.set(KEY + '.broken.1767000003000', '筋トレ2');
+  memory.set(WKEY + '.broken.1767000002000', '体重1');
+  memory.set(KEY + '.broken.1767000001000', '筋トレ1');
+  const storage = loadStorage();
+  const backups = await storage.getBrokenBackups();
+  assert.deepEqual(backups.map((b) => [b.kind, b.content]), [['workouts', '筋トレ1'], ['bodyWeights', '体重1'], ['workouts', '筋トレ2']]);
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {
