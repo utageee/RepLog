@@ -12,6 +12,11 @@
 - 種目を選ぶと、選択中の日付より前の「前回の記録」を表示し、ボタン1つで入力欄にコピー
 - 1日分のトレーニングを保存（ブラウザの localStorage に保存）
 - 保存した履歴を一覧表示・編集・削除（編集は記録画面に読み込んで直し、元の記録を上書き）
+- 履歴画面の上に、月曜始まりのトレーニングカレンダーを表示
+  - 筋トレ記録がある日に色をつける（同じ日に複数の記録があっても1日と数える。体重だけの日は数えない）
+  - 前月・翌月の切り替え、月間のトレーニング日数、日付をタップしてその日の記録（種目・重量・回数・セット）を確認
+  - 週の目標回数（初期値は週4回・1〜7回）を設定し、各週（月〜日）の実施日数／目標と今週の達成状況を表示。休息日を失敗として扱う表示や、連続記録の表示はしない
+  - カレンダーは筋トレ記録から毎回作り、別には保存しない（保存するのは週の目標回数だけ）
 - 記録をJSONファイルにエクスポート（体重記録も `bodyWeights` の欄に入る。筋トレ記録の形は以前と同じ。履歴画面に最終バックアップ日を表示。7日以上たつか未バックアップなら注意を表示）
 - JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ。体重記録も読み込み、同じ日の体重がすでにある場合は今の値を残す）
 - 保存データが壊れていた場合は元データを別の場所に退避し、履歴画面の警告からテキストファイルとして保存できる（同じ内容は重複して退避しない・自動では削除しない）
@@ -34,12 +39,14 @@
 | `js/storage.js` | データ保存の担当（localStorageの読み書き。筋トレ記録は `replog.data.v1`、体重記録は `replog.bodyweight.v1` に別々に保存） |
 | `js/analytics.js` | グラフ用の集計担当（画面や保存には触らない） |
 | `js/weight-analytics.js` | 体重グラフ用の集計担当（日別・週平均。画面や保存には触らない） |
+| `js/calendar.js` | トレーニングカレンダーの計算担当（月曜始まりの月表示・実施日数。画面や保存には触らない） |
 | `js/app.js` | 画面の担当（入力・表示・ボタン操作） |
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 | `tests/weight-analytics.test.js` | `weight-analytics.js` の自動テスト |
+| `tests/calendar.test.js` | `calendar.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getInvalidBodyWeights` / `getBodyWeightByDate` / `saveBodyWeight` / `updateBodyWeight` / `deleteBodyWeight` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getInvalidBodyWeights` / `getBodyWeightByDate` / `saveBodyWeight` / `updateBodyWeight` / `deleteBodyWeight` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `getWeeklyGoal` / `setWeeklyGoal` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて
@@ -58,6 +65,7 @@ Node.js が入っていれば次のコマンドで保存処理・集計処理を
 node tests/storage.test.js
 node tests/analytics.test.js
 node tests/weight-analytics.test.js
+node tests/calendar.test.js
 ```
 
 ## GitHub Pages で公開

@@ -108,8 +108,14 @@
     });
   }
 
+  // "2026-12-28" の n 日後（n が負なら n 日前）の日付。カレンダー（calendar.js）でも使う
+  function addDays(dateString, n) {
+    return fromDayNumber(toDayNumber(dateString) + n);
+  }
+
   global.RepLogWeightAnalytics = {
     getWeekStart: getWeekStart,
+    addDays: addDays,
     buildDailySeries: buildDailySeries,
     buildWeeklyAverages: buildWeeklyAverages
   };

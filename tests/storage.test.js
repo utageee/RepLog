@@ -961,6 +961,52 @@ test('バックアップ：これまでの importWorkouts は体重の欄があ�
   assert.equal(memory.get(WKEY), undefined);
 });
 
+// ---------- 週の目標回数（カレンダー） ----------
+
+test('週の目標：まだ設定していなければ4回。設定すると保存され、何も書き込まないで読める', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  assert.equal(await storage.getWeeklyGoal(), 4);
+  assert.equal(memory.size, 0); // 読むだけでは何も保存しない
+  assert.equal(await storage.setWeeklyGoal(3), 3);
+  assert.equal(await storage.getWeeklyGoal(), 3);
+  assert.equal(memory.get('replog.weeklyGoal'), '3');
+});
+
+test('週の目標：1〜7の整数以外はエラーで、保存されている値は変わらない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.setWeeklyGoal(5);
+  for (const bad of [0, 8, 3.5, '4', null, undefined, NaN]) {
+    await assert.rejects(storage.setWeeklyGoal(bad), /1〜7回の整数/);
+  }
+  assert.equal(await storage.getWeeklyGoal(), 5);
+  await storage.setWeeklyGoal(1);
+  await storage.setWeeklyGoal(7);
+  assert.equal(await storage.getWeeklyGoal(), 7);
+});
+
+test('週の目標：読めない値が入っていたら初期値4として扱う', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  for (const raw of ['こわれた', '0', '9', '2.5', '']) {
+    memory.set('replog.weeklyGoal', raw);
+    assert.equal(await storage.getWeeklyGoal(), 4);
+  }
+});
+
+test('週の目標：設定しても筋トレ記録・体重記録は変わらず、バックアップの形も変わらない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: [wA] }));
+  const weightRaw = memory.get(WKEY);
+  const storage = loadStorage();
+  await storage.setWeeklyGoal(6);
+  assert.equal(memory.get(KEY), workoutsRaw);
+  assert.equal(memory.get(WKEY), weightRaw);
+  const file = await storage.exportData();
+  assert.deepEqual(Object.keys(file), ['app', 'version', 'exportedAt', 'workouts', 'bodyWeights']);
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {

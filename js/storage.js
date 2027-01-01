@@ -66,6 +66,12 @@
   // 最後にエクスポート（バックアップ）した日時の保存先。記録本体とは別の場所にする
   var LAST_BACKUP_KEY = 'replog.lastBackupAt';
 
+  // 週の目標回数（カレンダー用）の保存先。記録本体とは別の場所にする
+  var WEEKLY_GOAL_KEY = 'replog.weeklyGoal';
+  var WEEKLY_GOAL_DEFAULT = 4;
+  var WEEKLY_GOAL_MIN = 1;
+  var WEEKLY_GOAL_MAX = 7;
+
   // 退避済みデータの保存名（キー）の一覧を、古い順に返す
   // prefix：どのデータの退避か（筋トレ記録なら BROKEN_PREFIX、体重なら WEIGHT_BROKEN_PREFIX）
   function listBrokenKeys(prefix) {
@@ -718,6 +724,30 @@
       }
       global.localStorage.setItem(LAST_BACKUP_KEY, value);
       return value;
+    },
+
+    /**
+     * 週の目標回数（カレンダー用）を取得
+     * @returns {number} 1〜7。まだ設定していない・読めない値なら 4（初期値）
+     */
+    getWeeklyGoal: async function () {
+      var value = Number(global.localStorage.getItem(WEEKLY_GOAL_KEY));
+      if (!Number.isInteger(value) || value < WEEKLY_GOAL_MIN || value > WEEKLY_GOAL_MAX) {
+        return WEEKLY_GOAL_DEFAULT;
+      }
+      return value;
+    },
+
+    /**
+     * 週の目標回数を保存する。記録本体には触らない
+     * @param {number} goal 1〜7の整数
+     */
+    setWeeklyGoal: async function (goal) {
+      if (!Number.isInteger(goal) || goal < WEEKLY_GOAL_MIN || goal > WEEKLY_GOAL_MAX) {
+        throw new Error('週の目標は' + WEEKLY_GOAL_MIN + '〜' + WEEKLY_GOAL_MAX + '回の整数で設定してください');
+      }
+      global.localStorage.setItem(WEEKLY_GOAL_KEY, String(goal));
+      return goal;
     },
 
     /**

@@ -544,52 +544,210 @@
 
     emptyHistoryMessage.hidden = workouts.length > 0;
 
+    await renderCalendar(workouts); // カレンダーも同じ記録から作る（別に保存はしない）
+
     workouts.forEach(function (workout) {
-      var totalSets = workout.exercises.reduce(function (sum, ex) {
-        return sum + ex.sets.length;
-      }, 0);
-
-      var card = el('article', { className: 'history-card' }, [
-        el('div', { className: 'card-head' }, [
-          el('div', {}, [
-            el('h2', { className: 'history-date', text: formatDateJa(workout.date) }),
-            el('div', {
-              className: 'history-summary',
-              text: workout.exercises.length + '種目 / 合計' + totalSets + 'セット'
-            })
-          ]),
-          el('div', { className: 'card-actions' }, [
-            el('button', {
-              className: 'btn btn-small',
-              text: '編集',
-              attrs: { type: 'button', 'data-action': 'edit-workout', 'data-id': workout.id }
-            }),
-            el('button', {
-              className: 'btn btn-small',
-              text: '削除',
-              attrs: { type: 'button', 'data-action': 'delete-workout', 'data-id': workout.id }
-            })
-          ])
-        ])
-      ]);
-
-      workout.exercises.forEach(function (exercise) {
-        card.appendChild(
-          el('div', { className: 'history-exercise' }, [
-            el('h3', { className: 'history-exercise-name', text: exercise.name }),
-            el(
-              'ul',
-              { className: 'history-sets' },
-              exercise.sets.map(function (set, i) {
-                return el('li', { text: formatSet(set, i) });
-              })
-            )
-          ])
-        );
-      });
-
-      historyList.appendChild(card);
+      historyList.appendChild(buildWorkoutCard(workout, true));
     });
+  }
+
+  // 1日分の記録カードを作る（履歴の一覧と、カレンダーで日付を選んだときの表示で共通）
+  // withActions: true なら「編集」「削除」ボタンを付ける
+  function buildWorkoutCard(workout, withActions) {
+    var totalSets = workout.exercises.reduce(function (sum, ex) {
+      return sum + ex.sets.length;
+    }, 0);
+
+    var card = el('article', { className: 'history-card' }, [
+      el('div', { className: 'card-head' }, [
+        el('div', {}, [
+          el('h2', { className: 'history-date', text: formatDateJa(workout.date) }),
+          el('div', {
+            className: 'history-summary',
+            text: workout.exercises.length + '種目 / 合計' + totalSets + 'セット'
+          })
+        ]),
+        withActions ? el('div', { className: 'card-actions' }, [
+          el('button', {
+            className: 'btn btn-small',
+            text: '編集',
+            attrs: { type: 'button', 'data-action': 'edit-workout', 'data-id': workout.id }
+          }),
+          el('button', {
+            className: 'btn btn-small',
+            text: '削除',
+            attrs: { type: 'button', 'data-action': 'delete-workout', 'data-id': workout.id }
+          })
+        ]) : el('div')
+      ])
+    ]);
+
+    workout.exercises.forEach(function (exercise) {
+      card.appendChild(
+        el('div', { className: 'history-exercise' }, [
+          el('h3', { className: 'history-exercise-name', text: exercise.name }),
+          el(
+            'ul',
+            { className: 'history-sets' },
+            exercise.sets.map(function (set, i) {
+              return el('li', { text: formatSet(set, i) });
+            })
+          )
+        ])
+      );
+    });
+    return card;
+  }
+
+  // =========================================================
+  // トレーニングカレンダー（履歴画面の上部）
+  // ---------------------------------------------------------
+  // ・筋トレ記録（storage.getWorkouts の結果）から毎回作る。カレンダー用のデータは保存しない
+  // ・計算は calendar.js が担当。ここでは表示とボタン操作だけを行う
+  // ・保存するのは「週の目標回数」だけ（storage.getWeeklyGoal / setWeeklyGoal）
+  // =========================================================
+
+  var calendarLogic = window.RepLogCalendar;
+  var calendarTitle = document.getElementById('calendar-title');
+  var calendarMonthCount = document.getElementById('calendar-month-count');
+  var calendarGrid = document.getElementById('calendar-grid');
+  var calendarPrevBtn = document.getElementById('calendar-prev-btn');
+  var calendarNextBtn = document.getElementById('calendar-next-btn');
+  var weeklyGoalValue = document.getElementById('weekly-goal-value');
+  var weeklyGoalMinusBtn = document.getElementById('weekly-goal-minus-btn');
+  var weeklyGoalPlusBtn = document.getElementById('weekly-goal-plus-btn');
+  var calendarThisWeek = document.getElementById('calendar-this-week');
+  var calendarDetailTitle = document.getElementById('calendar-detail-title');
+  var calendarDetailList = document.getElementById('calendar-detail-list');
+  var WEEKDAY_LABELS = ['月', '火', '水', '木', '金', '土', '日'];
+  var WEEKLY_GOAL_MIN = 1;
+  var WEEKLY_GOAL_MAX = 7;
+
+  // 表示している月・選んでいる日・カレンダーの元になる記録・週の目標
+  var calendarState = {
+    year: Number(todayString().slice(0, 4)),   // 最初は今月（端末の現地時間＝日本時間で判定）
+    month: Number(todayString().slice(5, 7)),
+    selectedDate: null,
+    workouts: [],
+    goal: 4
+  };
+
+  // 記録を受け取ってカレンダーを表示する（履歴画面を表示するたびに呼ばれる）
+  async function renderCalendar(workouts) {
+    calendarState.workouts = workouts;
+    try {
+      calendarState.goal = await storage.getWeeklyGoal();
+    } catch (error) {
+      console.error(error);
+    }
+    drawCalendar();
+  }
+
+  function drawCalendar() {
+    var s = calendarState;
+    var today = todayString();
+    var trainingDates = calendarLogic.getTrainingDates(s.workouts);
+    var month = calendarLogic.buildMonth(s.year, s.month, trainingDates);
+
+    // --- 見出しと月間の実施日数 ---
+    calendarTitle.textContent = s.year + '年' + s.month + '月';
+    calendarMonthCount.innerHTML = '';
+    calendarMonthCount.appendChild(document.createTextNode('この月のトレーニング '));
+    calendarMonthCount.appendChild(el('strong', { text: String(month.trainingDaysInMonth) }));
+    calendarMonthCount.appendChild(document.createTextNode(' 日'));
+
+    // --- カレンダー本体（曜日の見出し → 週ごとの行） ---
+    calendarGrid.innerHTML = '';
+    WEEKDAY_LABELS.concat(['週']).forEach(function (label) {
+      calendarGrid.appendChild(el('div', { className: 'calendar-weekday', text: label }));
+    });
+    month.weeks.forEach(function (week) {
+      week.days.forEach(function (day) {
+        var classes = ['calendar-day'];
+        if (!day.inMonth) classes.push('is-outside');
+        if (day.trained) classes.push('is-trained');
+        if (day.date === today) classes.push('is-today');
+        if (day.date === s.selectedDate) classes.push('is-selected');
+        calendarGrid.appendChild(el('button', {
+          className: classes.join(' '),
+          text: String(day.day),
+          attrs: {
+            type: 'button',
+            'data-date': day.date,
+            'aria-pressed': String(day.date === s.selectedDate),
+            'aria-label': formatDateJa(day.date) + (day.trained ? ' トレーニングあり' : '')
+          }
+        }));
+      });
+      // 週の回数（実施日数／目標）。目標に届かなくても「失敗」の表示はしない
+      var achieved = week.trainingDays >= s.goal;
+      calendarGrid.appendChild(el('div', {
+        className: 'calendar-week-count' + (achieved ? ' is-achieved' : ''),
+        text: week.trainingDays + '/' + s.goal,
+        attrs: { 'aria-label': 'この週 ' + week.trainingDays + '回／目標' + s.goal + '回' + (achieved ? ' 達成' : '') }
+      }));
+    });
+
+    // --- 週の目標と今週の達成状況 ---
+    weeklyGoalValue.textContent = s.goal + '回';
+    weeklyGoalMinusBtn.disabled = s.goal <= WEEKLY_GOAL_MIN;
+    weeklyGoalPlusBtn.disabled = s.goal >= WEEKLY_GOAL_MAX;
+    var dateUtil = window.RepLogWeightAnalytics;
+    var weekStart = dateUtil.getWeekStart(today);
+    var thisWeekCount = calendarLogic.countTrainingDaysInWeek(trainingDates, today);
+    calendarThisWeek.textContent =
+      '今週（' + formatDateShort(weekStart) + '〜' + formatDateShort(dateUtil.addDays(weekStart, 6)) + '）：' +
+      thisWeekCount + '回 / 目標' + s.goal + '回' + (thisWeekCount >= s.goal ? '　目標達成！' : '');
+
+    drawCalendarDetail();
+  }
+
+  // 選んだ日の記録を表示する（履歴と同じカード。確認用なので編集・削除ボタンは付けない）
+  function drawCalendarDetail() {
+    var date = calendarState.selectedDate;
+    calendarDetailList.innerHTML = '';
+    if (!date) {
+      calendarDetailTitle.textContent = '日付をタップすると、その日の記録を表示します';
+      return;
+    }
+    var records = calendarState.workouts.filter(function (w) { return w.date === date; });
+    calendarDetailTitle.textContent = records.length > 0
+      ? formatDateJa(date) + 'の記録（' + records.length + '件）'
+      : formatDateJa(date) + '：トレーニングの記録はありません';
+    records.forEach(function (workout) {
+      calendarDetailList.appendChild(buildWorkoutCard(workout, false));
+    });
+  }
+
+  function handleCalendarDayClick(event) {
+    var button = event.target.closest('button[data-date]');
+    if (!button) return;
+    calendarState.selectedDate = button.getAttribute('data-date');
+    drawCalendar();
+    // スマホでは詳細がカレンダーの下にあるので、見える位置まで少しだけ動かす
+    if (calendarDetailTitle.scrollIntoView) {
+      calendarDetailTitle.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function handleCalendarMonthChange(delta) {
+    var next = calendarLogic.shiftMonth(calendarState.year, calendarState.month, delta);
+    calendarState.year = next.year;
+    calendarState.month = next.month;
+    calendarState.selectedDate = null; // 月を変えたら選択は解除
+    drawCalendar();
+  }
+
+  async function handleWeeklyGoalChange(delta) {
+    var goal = calendarState.goal + delta;
+    if (goal < WEEKLY_GOAL_MIN || goal > WEEKLY_GOAL_MAX) return;
+    try {
+      calendarState.goal = await storage.setWeeklyGoal(goal);
+      drawCalendar();
+    } catch (error) {
+      console.error(error);
+      showToast('目標を保存できませんでした：' + error.message, true);
+    }
   }
 
   // 履歴カードのボタン（編集・削除）をまとめて処理
@@ -1624,6 +1782,13 @@
         showView(btn.getAttribute('data-view'));
       });
     });
+
+    // トレーニングカレンダー（履歴画面）
+    calendarGrid.addEventListener('click', handleCalendarDayClick);
+    calendarPrevBtn.addEventListener('click', function () { handleCalendarMonthChange(-1); });
+    calendarNextBtn.addEventListener('click', function () { handleCalendarMonthChange(1); });
+    weeklyGoalMinusBtn.addEventListener('click', function () { handleWeeklyGoalChange(-1); });
+    weeklyGoalPlusBtn.addEventListener('click', function () { handleWeeklyGoalChange(1); });
 
     // 体重画面
     bodyWeightDateInput.value = todayString();
