@@ -1154,6 +1154,274 @@
   }
 
   // =========================================================
+  // 体重画面（体重の記録・一覧・編集・削除）
+  // ---------------------------------------------------------
+  // 体重は筋トレ記録とは別に保存される（storage.js の体重用の関数だけを使う）
+  // =========================================================
+
+  var bodyWeightDateInput = document.getElementById('weight-date-input');
+  var bodyWeightInput = document.getElementById('weight-input');
+  var bodyWeightExistingNote = document.getElementById('weight-existing-note');
+  var bodyWeightSaveBtn = document.getElementById('weight-save-btn');
+  var bodyWeightEditBanner = document.getElementById('weight-edit-banner');
+  var bodyWeightEditBannerText = document.getElementById('weight-edit-banner-text');
+  var bodyWeightCancelEditBtn = document.getElementById('weight-cancel-edit-btn');
+  var bodyWeightBrokenNote = document.getElementById('weight-broken-note');
+  var bodyWeightInvalidWarning = document.getElementById('weight-invalid-warning');
+  var bodyWeightInvalidTitle = document.getElementById('weight-invalid-warning-title');
+  var bodyWeightInvalidDownloadBtn = document.getElementById('weight-invalid-download-btn');
+  var bodyWeightList = document.getElementById('weight-list');
+  var emptyBodyWeightMessage = document.getElementById('empty-weight-message');
+
+  // 一覧の体重を編集中なら、その記録のID。新しく記録しているときは null
+  var editingBodyWeightId = null;
+  // 体重の入力欄に、選んだ日の記録済みの値を自動で入れたかどうか
+  // （自分で入力した値は、日付を変えても消さないようにするため）
+  var bodyWeightPrefilled = false;
+  // 日付を選ぶたびに増える番号。古い検索結果で表示を上書きしないために使う
+  var bodyWeightRequestId = 0;
+
+  // 65.4 → "65.4kg"、66 → "66.0kg"
+  function formatKg(weight) {
+    return weight.toFixed(1) + 'kg';
+  }
+
+  // 入力欄の文字を体重の数値にする。正しくなければエラー
+  // ・全角数字や「，」「．」も受け付ける（日本語キーボード対策）
+  // ・小数第2位以上は勝手に丸めずエラーにする
+  // ・範囲（20.0〜300.0kg）のチェックは storage.js が行う
+  function parseBodyWeightInput(text) {
+    var s = String(text).trim()
+      .replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[．，,]/g, '.');
+    if (!s) throw new Error('体重を入力してください');
+    if (/^\d+\.\d{2,}$/.test(s)) throw new Error('体重は小数第1位まで入力してください（例：65.4）');
+    if (!/^\d+(\.\d)?$/.test(s)) throw new Error('体重を数字で入力してください（例：65.4）');
+    return Number(s);
+  }
+
+  // 選んだ日付にすでに記録があるか調べて、お知らせとボタンの文字を切り替える
+  async function updateBodyWeightExistingNote() {
+    var requestId = ++bodyWeightRequestId;
+    var date = bodyWeightDateInput.value;
+    var existing = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      try {
+        existing = await storage.getBodyWeightByDate(date);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    if (requestId !== bodyWeightRequestId) return; // もっと新しい日付で調べ直している
+
+    if (editingBodyWeightId) {
+      // 編集中：別の記録がある日付を選んだときだけ知らせる（1日1件のため保存できない）
+      var conflict = existing && existing.id !== editingBodyWeightId;
+      bodyWeightExistingNote.hidden = !conflict;
+      bodyWeightExistingNote.textContent = conflict
+        ? 'この日はすでに ' + formatKg(existing.weight) + ' で記録されています。別の日付を選んでください'
+        : '';
+      bodyWeightSaveBtn.textContent = '変更を保存';
+      return;
+    }
+
+    // 自動で入れた値は、日付を変えたら入れ直す（自分で入力した値はそのまま）
+    if (bodyWeightPrefilled || !bodyWeightInput.value.trim()) {
+      bodyWeightInput.value = existing ? existing.weight.toFixed(1) : '';
+      bodyWeightPrefilled = !!existing;
+    }
+    bodyWeightExistingNote.hidden = !existing;
+    bodyWeightExistingNote.textContent = existing
+      ? 'この日は ' + formatKg(existing.weight) + ' で記録済みです。保存すると更新されます'
+      : '';
+    bodyWeightSaveBtn.textContent = existing ? '体重を更新' : '体重を保存';
+  }
+
+  // 体重画面全体を表示し直す
+  async function renderBodyWeightView() {
+    var entries = [];
+    var loadFailed = false;
+    try {
+      entries = await storage.getBodyWeights(); // 壊れたデータがあれば、ここで退避される
+    } catch (error) {
+      console.error(error);
+      loadFailed = true;
+      showToast('体重の読み込みに失敗しました：' + error.message, true);
+    }
+
+    var backups = [];
+    var invalid = [];
+    try {
+      backups = await storage.getBrokenBackups();
+      invalid = await storage.getInvalidBodyWeights();
+    } catch (error) {
+      console.error(error);
+    }
+    bodyWeightBrokenNote.hidden = !backups.some(function (b) { return b.kind === 'bodyWeights'; });
+    bodyWeightInvalidWarning.hidden = invalid.length === 0;
+    bodyWeightInvalidTitle.textContent = '注意：表示できない体重記録が' + invalid.length + '件あります';
+
+    bodyWeightList.innerHTML = '';
+    bodyWeightList.hidden = entries.length === 0;
+    emptyBodyWeightMessage.hidden = entries.length > 0 || loadFailed;
+    entries.forEach(function (entry) {
+      bodyWeightList.appendChild(
+        el('div', { className: 'weight-item' + (entry.id === editingBodyWeightId ? ' is-editing' : '') }, [
+          el('div', {}, [
+            el('p', { className: 'weight-item-date', text: formatDateJa(entry.date) }),
+            el('p', { className: 'weight-item-value', text: formatKg(entry.weight) })
+          ]),
+          el('div', { className: 'card-actions' }, [
+            el('button', {
+              className: 'btn btn-small',
+              text: '編集',
+              attrs: { type: 'button', 'data-action': 'edit-weight', 'data-id': entry.id }
+            }),
+            el('button', {
+              className: 'btn btn-small',
+              text: '削除',
+              attrs: { type: 'button', 'data-action': 'delete-weight', 'data-id': entry.id }
+            })
+          ])
+        ])
+      );
+    });
+
+    await updateBodyWeightExistingNote();
+  }
+
+  // 「体重を保存」「体重を更新」「変更を保存」ボタン
+  async function handleBodyWeightSave() {
+    if (bodyWeightSaveBtn.disabled) return; // 保存中（Enterキーの連打なども含めて二重に保存しない）
+    var date = bodyWeightDateInput.value;
+    var weight;
+    try {
+      weight = parseBodyWeightInput(bodyWeightInput.value);
+    } catch (error) {
+      showToast(error.message, true);
+      return;
+    }
+
+    bodyWeightSaveBtn.disabled = true; // 二度押しで2回保存されないように
+    try {
+      if (editingBodyWeightId) {
+        await storage.updateBodyWeight(editingBodyWeightId, { date: date, weight: weight });
+        exitBodyWeightEdit();
+        showToast('体重の変更を保存しました');
+      } else {
+        // すでに違う値が記録されている日なら、上書きしてよいか確認する
+        var existing = await storage.getBodyWeightByDate(date);
+        if (existing && existing.weight !== weight &&
+            !confirm(formatDateJa(date) + 'の体重を\n' + formatKg(existing.weight) + ' → ' + formatKg(weight) + '\nに更新しますか？')) {
+          return;
+        }
+        var result = await storage.saveBodyWeight({ date: date, weight: weight });
+        showToast(result.created ? formatKg(weight) + 'を保存しました' : '体重を' + formatKg(weight) + 'に更新しました');
+        bodyWeightInput.value = '';
+        bodyWeightPrefilled = false;
+      }
+      await renderBodyWeightView();
+    } catch (error) {
+      console.error(error);
+      showToast('保存できませんでした：' + error.message, true);
+    } finally {
+      bodyWeightSaveBtn.disabled = false;
+    }
+  }
+
+  // 一覧の「編集」：入力欄に読み込んで編集を始める
+  async function startBodyWeightEdit(id) {
+    var entry = null;
+    try {
+      entry = (await storage.getBodyWeights()).filter(function (e) { return e.id === id; })[0] || null;
+    } catch (error) {
+      console.error(error);
+    }
+    if (!entry) {
+      showToast('この体重記録が見つかりません（削除された可能性があります）', true);
+      await renderBodyWeightView();
+      return;
+    }
+    editingBodyWeightId = id;
+    bodyWeightDateInput.value = entry.date;
+    bodyWeightInput.value = entry.weight.toFixed(1);
+    bodyWeightPrefilled = false;
+    bodyWeightEditBannerText.textContent = formatDateJa(entry.date) + 'の体重を編集中';
+    bodyWeightEditBanner.hidden = false;
+    await renderBodyWeightView();
+    window.scrollTo(0, 0); // 入力欄が見える位置へ
+  }
+
+  // 編集をやめて、新しく記録する状態に戻す（保存データには触らない）
+  function exitBodyWeightEdit() {
+    editingBodyWeightId = null;
+    bodyWeightEditBanner.hidden = true;
+    bodyWeightDateInput.value = todayString();
+    bodyWeightInput.value = '';
+    bodyWeightPrefilled = false;
+  }
+
+  async function handleBodyWeightCancelEdit() {
+    exitBodyWeightEdit();
+    await renderBodyWeightView();
+  }
+
+  // 一覧のボタン（編集・削除）をまとめて処理
+  async function handleBodyWeightListClick(event) {
+    var button = event.target.closest('button[data-action]');
+    if (!button) return;
+    var id = button.getAttribute('data-id');
+    var action = button.getAttribute('data-action');
+
+    if (action === 'edit-weight') {
+      await startBodyWeightEdit(id);
+      return;
+    }
+    if (action !== 'delete-weight') return;
+
+    try {
+      var entry = (await storage.getBodyWeights()).filter(function (e) { return e.id === id; })[0];
+      if (!entry) {
+        showToast('この体重記録が見つかりません（削除された可能性があります）', true);
+        await renderBodyWeightView();
+        return;
+      }
+      if (!confirm(formatDateJa(entry.date) + 'の体重（' + formatKg(entry.weight) + '）を削除しますか？\n（元に戻せません）')) return;
+      await storage.deleteBodyWeight(id);
+      if (id === editingBodyWeightId) exitBodyWeightEdit(); // 編集中の記録を削除したら編集も終了
+      showToast('削除しました');
+      await renderBodyWeightView();
+    } catch (error) {
+      console.error(error);
+      showToast('削除に失敗しました', true);
+    }
+  }
+
+  // 表示できない体重記録を、保存されている形のままJSONファイルとしてダウンロードする
+  async function handleBodyWeightInvalidDownload() {
+    try {
+      var invalid = await storage.getInvalidBodyWeights();
+      if (invalid.length === 0) {
+        showToast('表示できない体重記録はありません', true);
+        return;
+      }
+      var now = new Date().toISOString();
+      var file = {
+        app: 'RepLog',
+        type: 'invalid-body-weights',
+        note: '形式が正しくないため、アプリで表示できなかった体重記録です（保存されていた形のまま）',
+        savedAt: now,
+        invalidBodyWeights: invalid
+      };
+      downloadFile('replog-invalid-weights-' + formatDateTimeForFile(now) + '.json', JSON.stringify(file, null, 2), 'application/json');
+      showToast('表示できない体重記録' + invalid.length + '件をファイルに保存しました');
+    } catch (error) {
+      console.error(error);
+      showToast('ファイルに保存できませんでした', true);
+    }
+  }
+
+  // =========================================================
   // 画面切り替え
   // =========================================================
 
@@ -1161,6 +1429,7 @@
     document.getElementById('view-record').hidden = viewName !== 'record';
     document.getElementById('view-history').hidden = viewName !== 'history';
     document.getElementById('view-analysis').hidden = viewName !== 'analysis';
+    document.getElementById('view-weight').hidden = viewName !== 'weight';
     navButtons.forEach(function (btn) {
       btn.classList.toggle('is-active', btn.getAttribute('data-view') === viewName);
     });
@@ -1175,6 +1444,9 @@
     } else if (viewName === 'analysis') {
       // 開くたびに最新の記録で集計し直す
       await renderAnalysis();
+    } else if (viewName === 'weight') {
+      // 読み込み（インポート）で体重が増えているかもしれないので作り直す
+      await renderBodyWeightView();
     }
   }
 
@@ -1218,9 +1490,28 @@
       });
     });
 
+    // 体重画面
+    bodyWeightDateInput.value = todayString();
+    bodyWeightDateInput.addEventListener('change', updateBodyWeightExistingNote);
+    bodyWeightInput.addEventListener('input', function () {
+      bodyWeightPrefilled = false; // 自分で入力した値は、日付を変えても消さない
+    });
+    bodyWeightInput.addEventListener('keydown', function (event) {
+      // キーボードの「改行」「確定」で保存できるようにする（日本語入力の変換確定中は除く）
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        handleBodyWeightSave();
+      }
+    });
+    bodyWeightSaveBtn.addEventListener('click', handleBodyWeightSave);
+    bodyWeightCancelEditBtn.addEventListener('click', handleBodyWeightCancelEdit);
+    bodyWeightList.addEventListener('click', handleBodyWeightListClick);
+    bodyWeightInvalidDownloadBtn.addEventListener('click', handleBodyWeightInvalidDownload);
+
     // 保存前の入力があるままページを閉じようとしたら確認する
     window.addEventListener('beforeunload', function (event) {
-      if (draft.exercises.length > 0) {
+      var unsavedBodyWeight = bodyWeightInput.value.trim() !== '' && !bodyWeightPrefilled && !editingBodyWeightId;
+      if (draft.exercises.length > 0 || unsavedBodyWeight) {
         event.preventDefault();
         event.returnValue = '';
       }

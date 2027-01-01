@@ -120,6 +120,43 @@
         <p class="chart-note">※ 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算しています。</p>
       </div>
     </section>
+
+    <!-- ===== 体重画面（筋トレ記録とは別に保存） ===== -->
+    <section id="view-weight" class="view" aria-label="体重" hidden>
+      <!-- 一覧の体重を編集しているときだけ表示 -->
+      <div id="weight-edit-banner" class="edit-banner" hidden>
+        <p id="weight-edit-banner-text" class="edit-banner-text"></p>
+        <button type="button" id="weight-cancel-edit-btn" class="btn btn-small">編集をやめる</button>
+      </div>
+
+      <div class="field">
+        <label for="weight-date-input" class="field-label">日付</label>
+        <input type="date" id="weight-date-input" class="input-large">
+      </div>
+
+      <div class="field">
+        <label for="weight-input" class="field-label">体重（kg・小数第1位まで）</label>
+        <!-- type="number" は端末によって「,」や「e」が入るなど扱いが違うため、文字入力＋数字キーボードにする -->
+        <input type="text" id="weight-input" class="input-large" inputmode="decimal" placeholder="例：65.4" autocomplete="off" maxlength="8">
+        <!-- 選んだ日にすでに記録があるときだけ表示 -->
+        <p id="weight-existing-note" class="weight-note" hidden></p>
+      </div>
+
+      <button type="button" id="weight-save-btn" class="btn btn-primary btn-block">体重を保存</button>
+
+      <!-- 体重データが壊れていて退避されたときだけ表示（詳しい警告と保存ボタンは履歴画面） -->
+      <p id="weight-broken-note" class="broken-warning weight-alert" role="alert" hidden>注意：読み込めなかった体重データがあり、別の場所に退避しました。「履歴」画面の警告から、ファイルに保存できます。</p>
+      <!-- 形式が正しくない体重記録があるときだけ表示 -->
+      <div id="weight-invalid-warning" class="broken-warning" role="alert" hidden>
+        <p id="weight-invalid-warning-title" class="broken-warning-title"></p>
+        <p class="broken-warning-text">形式が正しくない体重記録があるため、一覧では使わずに飛ばしています。記録は削除していません。下のボタンでファイルに保存しておくと、あとで内容を確認できます。</p>
+        <button type="button" id="weight-invalid-download-btn" class="btn btn-secondary btn-block">表示できない体重記録をファイルに保存</button>
+      </div>
+
+      <h2 class="section-title">これまでの体重</h2>
+      <div id="weight-list" class="weight-list" hidden></div>
+      <p id="empty-weight-message" class="empty-message" hidden>まだ体重の記録がありません</p>
+    </section>
   </main>
 
   <!-- ===== 下部タブ（片手で押しやすい位置） ===== -->
@@ -127,6 +164,7 @@
     <button type="button" class="nav-btn is-active" data-view="record">記録</button>
     <button type="button" class="nav-btn" data-view="history">履歴</button>
     <button type="button" class="nav-btn" data-view="analysis">分析</button>
+    <button type="button" class="nav-btn" data-view="weight">体重</button>
   </nav>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

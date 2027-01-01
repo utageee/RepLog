@@ -19,6 +19,9 @@
 - 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
   - 同じ日付に複数の記録がある場合は、その日のセットをすべてまとめて1日分として計算
   - グラフ描画には Chart.js（CDNから読み込み）を使用。オフライン時はグラフの代わりに数値の一覧のみ表示
+- 「体重」タブで日付ごとの体重（kg・小数第1位まで）を記録・編集・削除（筋トレ記録とは別に保存）
+  - 同じ日付の体重は1件だけ。記録済みの日を選ぶと今の値を表示し、違う値で保存するときは確認してから更新
+  - 入力できるのは20.0〜300.0kg。小数第2位以上は丸めずにエラーで知らせる
 
 ## ファイル構成
 
@@ -27,13 +30,13 @@
 | `index.html` | 画面の骨組み |
 | `css/style.css` | 見た目 |
 | `js/exercise-name.js` | 種目名のルール（空白の違いを無視して同じ種目か判定する） |
-| `js/storage.js` | データ保存の担当（localStorageの読み書き） |
+| `js/storage.js` | データ保存の担当（localStorageの読み書き。筋トレ記録は `replog.data.v1`、体重記録は `replog.bodyweight.v1` に別々に保存） |
 | `js/analytics.js` | グラフ用の集計担当（画面や保存には触らない） |
 | `js/app.js` | 画面の担当（入力・表示・ボタン操作） |
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getInvalidBodyWeights` / `getBodyWeightByDate` / `saveBodyWeight` / `updateBodyWeight` / `deleteBodyWeight` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて

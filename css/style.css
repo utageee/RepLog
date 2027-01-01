@@ -491,6 +491,60 @@ select.input-large {
   padding-left: 6px;
 }
 
+/* ---------- 体重画面 ---------- */
+.section-title {
+  margin: 28px 0 0; /* 上のボタンと区切りが分かるように、少し広めに空ける */
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.weight-note {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-gray-700);
+}
+
+.weight-alert {
+  font-size: 14px;
+  color: var(--color-gray-700);
+}
+
+.weight-list {
+  background: var(--color-card);
+  border: 1px solid var(--color-gray-300);
+  border-radius: var(--radius);
+}
+
+.weight-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+}
+
+.weight-item + .weight-item {
+  border-top: 1px solid var(--color-gray-100);
+}
+
+/* 編集中の行は左に黒い線を付けて分かるようにする */
+.weight-item.is-editing {
+  box-shadow: inset 4px 0 0 var(--color-black);
+}
+
+.weight-item-date {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-gray-700);
+}
+
+.weight-item-value {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
 /* ---------- 下部タブ ---------- */
 .bottom-nav {
   position: fixed;
