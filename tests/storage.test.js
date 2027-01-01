@@ -515,8 +515,10 @@ test('壊れた記録：正常データだけなら従来と同じ（壊れた�
   const storage = loadStorage();
   assert.deepEqual(await storage.getInvalidWorkouts(), []);
   const exported = await storage.exportData();
-  assert.deepEqual(Object.keys(exported), ['app', 'version', 'exportedAt', 'workouts']);
+  // 体重の欄（bodyWeights）は常に入る。壊れた記録の欄（invalidWorkouts 等）は入らない
+  assert.deepEqual(Object.keys(exported), ['app', 'version', 'exportedAt', 'workouts', 'bodyWeights']);
   assert.deepEqual(exported.workouts, [goodB, goodA]);
+  assert.deepEqual(exported.bodyWeights, []);
 });
 
 test('壊れた記録：前回コピーは壊れた記録を飛ばして探す', async () => {
@@ -795,6 +797,168 @@ test('退避一覧：筋トレと体重の退避データを古い順にまと�
   const storage = loadStorage();
   const backups = await storage.getBrokenBackups();
   assert.deepEqual(backups.map((b) => [b.kind, b.content]), [['workouts', '筋トレ1'], ['bodyWeights', '体重1'], ['workouts', '筋トレ2']]);
+});
+
+// ---------- バックアップ（筋トレ＋体重） ----------
+
+// テスト用の体重記録
+const wA = { id: 'w1', date: '2026-12-01', weight: 66, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' };
+const wB = { id: 'w2', date: '2026-12-08', weight: 65.4, createdAt: '2026-12-08T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' };
+
+test('バックアップ：エクスポートに筋トレ記録と体重記録の両方が入る（新しい順）', async () => {
+  memory.clear();
+  memory.set(KEY, JSON.stringify({ version: 1, workouts: [goodA, goodB] }));
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: [wA, wB] }));
+  const storage = loadStorage();
+  const file = await storage.exportData();
+  assert.equal(file.version, 1);
+  assert.deepEqual(file.workouts, [goodB, goodA]);
+  assert.deepEqual(file.bodyWeights, [wB, wA]);
+  assert.ok(!('invalidBodyWeights' in file));
+});
+
+test('バックアップ：壊れた体重記録はエクスポートの別の欄に、保存されている形のまま入る', async () => {
+  memory.clear();
+  const broken = [null, { id: 'b1', date: '2026-12-05', weight: 65.25 }];
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: [wA, broken[0], broken[1]] }));
+  const storage = loadStorage();
+  const file = await storage.exportData();
+  assert.deepEqual(file.bodyWeights, [wA]);
+  assert.deepEqual(file.invalidBodyWeights, broken);
+});
+
+test('バックアップ：エクスポートしたファイルを空のブラウザに読み込むと、筋トレも体重も元どおりになる', async () => {
+  memory.clear();
+  memory.set(KEY, JSON.stringify({ version: 1, workouts: [goodA, goodB] }));
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: [wA, wB] }));
+  const file = JSON.parse(JSON.stringify(await loadStorage().exportData()));
+  memory.clear();
+  const fresh = loadStorage();
+  const r = await fresh.importBackup(file);
+  assert.deepEqual(r, { workouts: { added: 2, skipped: 0 }, bodyWeights: { added: 2, skipped: 0, conflicts: 0 } });
+  assert.deepEqual(await fresh.getWorkouts(), [goodB, goodA]);
+  assert.deepEqual(await fresh.getBodyWeights(), [wB, wA]); // id・作成日時・更新日時も元どおり
+});
+
+test('バックアップ：同じファイルを2回読み込んでも増えない', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const file = { app: 'RepLog', version: 1, workouts: [goodA], bodyWeights: [wA, wB] };
+  await storage.importBackup(file);
+  const r = await storage.importBackup(file);
+  assert.deepEqual(r, { workouts: { added: 0, skipped: 1 }, bodyWeights: { added: 0, skipped: 2, conflicts: 0 } });
+  assert.equal((await storage.getBodyWeights()).length, 2);
+  assert.equal((await storage.getWorkouts()).length, 1);
+});
+
+test('バックアップ：同じ日付で値が違う体重は上書きせず、今の値を残して件数を返す', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const mine = (await storage.saveBodyWeight({ date: '2026-12-01', weight: 64.8 })).entry;
+  const r = await storage.importBackup({ workouts: [], bodyWeights: [wA, wB] }); // wA は 12/1・66kg
+  assert.deepEqual(r.bodyWeights, { added: 1, skipped: 0, conflicts: 1 });
+  const list = await storage.getBodyWeights();
+  assert.deepEqual(list.map((e) => [e.date, e.weight]), [['2026-12-08', 65.4], ['2026-12-01', 64.8]]);
+  assert.equal(list[1].id, mine.id);
+});
+
+test('バックアップ：体重の欄がない昔のファイルも、今までどおり読み込める', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-01', weight: 66 });
+  const weightRaw = memory.get(WKEY);
+  const oldFile = { app: 'RepLog', version: 1, exportedAt: '2026-11-01T00:00:00.000Z', workouts: [goodA, goodB] };
+  const r = await storage.importBackup(oldFile);
+  assert.deepEqual(r, { workouts: { added: 2, skipped: 0 }, bodyWeights: { added: 0, skipped: 0, conflicts: 0 } });
+  assert.equal(memory.get(WKEY), weightRaw); // 体重記録は変わらない
+  // 記録の配列だけのファイルも読み込める
+  memory.clear();
+  const r2 = await loadStorage().importBackup([goodA]);
+  assert.equal(r2.workouts.added, 1);
+});
+
+test('バックアップ：体重だけのファイルも読み込め、筋トレ記録は変わらない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  const storage = loadStorage();
+  const r = await storage.importBackup({ bodyWeights: [wA] });
+  assert.deepEqual(r.bodyWeights, { added: 1, skipped: 0, conflicts: 0 });
+  assert.equal(memory.get(KEY), workoutsRaw);
+});
+
+test('バックアップ：1件でも正しくなければ、筋トレも体重も何も取り込まない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  const storage = loadStorage();
+  await storage.saveBodyWeight({ date: '2026-12-20', weight: 66 });
+  const weightRaw = memory.get(WKEY);
+  const newWorkout = { date: '2026-12-15', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] };
+  const cases = [
+    [{ workouts: [newWorkout], bodyWeights: [wA, { date: '2026-12-09', weight: 65.25 }] }, /体重の2件目（2026-12-09）：体重は小数第1位まで/],
+    [{ workouts: [newWorkout], bodyWeights: [{ date: '12/9', weight: 65 }] }, /体重の1件目の日付が正しくありません/],
+    [{ workouts: [newWorkout], bodyWeights: [null] }, /体重の1件目の形式が正しくありません/],
+    [{ workouts: [newWorkout], bodyWeights: [{ date: '2026-12-09', weight: 500 }] }, /20\.0〜300\.0kg/],
+    [{ workouts: [newWorkout], bodyWeights: [{ date: '2026-12-09', weight: 65 }, { date: '2026-12-09', weight: 66 }] }, /ファイルの中に複数/],
+    [{ workouts: [{ date: '2026-12-15', exercises: [] }], bodyWeights: [wA] }, /1件目の記録（2026-12-15）に種目がありません/],
+    [{ workouts: [newWorkout], bodyWeights: 'こわれた' }, /体重の欄の形式/],
+    [{ workouts: 'こわれた', bodyWeights: [wA] }, /筋トレ記録の欄の形式/],
+    [{ workouts: [], bodyWeights: [] }, /ファイルに記録がありません/],
+    [{ app: 'ほかのアプリ' }, /RepLogの記録ファイルではありません/],
+    ['ただの文字', /RepLogの記録ファイルではありません/]
+  ];
+  for (const [file, message] of cases) {
+    await assert.rejects(storage.importBackup(file), message);
+  }
+  assert.equal(memory.get(KEY), workoutsRaw);
+  assert.equal(memory.get(WKEY), weightRaw);
+});
+
+test('バックアップ：ファイル内の同じ日付・同じ値の体重は1件にまとめる', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const r = await storage.importBackup({ bodyWeights: [{ date: '2026-12-09', weight: 65 }, { date: '2026-12-09', weight: 65.0 }] });
+  assert.deepEqual(r.bodyWeights, { added: 1, skipped: 0, conflicts: 0 });
+  const e = (await storage.getBodyWeights())[0];
+  assert.ok(e.id && e.createdAt && e.updatedAt); // id などがないファイルでも作られる
+});
+
+test('バックアップ：壊れた体重記録の控え（invalidBodyWeights）は読み込まない。今ある壊れた記録は残る', async () => {
+  memory.clear();
+  const broken = [{ id: 'w1', date: '2026-12-05', weight: '65' }];
+  memory.set(WKEY, JSON.stringify({ version: 1, entries: broken }));
+  const storage = loadStorage();
+  // 壊れた記録と同じIDを持つ記録を読み込んでも、IDがぶつからない
+  const r = await storage.importBackup({ bodyWeights: [wA], invalidBodyWeights: [{ date: '2026-12-31', weight: 70 }] });
+  assert.deepEqual(r.bodyWeights, { added: 1, skipped: 0, conflicts: 0 });
+  assert.deepEqual(await storage.getInvalidBodyWeights(), broken);
+  const ids = JSON.parse(memory.get(WKEY)).entries.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual((await storage.getBodyWeights()).map((e) => e.date), ['2026-12-01']);
+});
+
+test('バックアップ：体重データが壊れていて退避もできないときは、筋トレ記録も取り込まない', async () => {
+  const workoutsRaw = seedWorkoutsForWeightTest();
+  memory.set(WKEY, '{壊れた体重');
+  const storage = loadStorage();
+  failSetItem = (key) => key.startsWith(WKEY + '.broken.');
+  try {
+    await quietly(async () => {
+      await assert.rejects(
+        storage.importBackup({ workouts: [{ date: '2026-12-15', exercises: [{ name: '懸垂', sets: [{ weight: 0, reps: 8 }] }] }], bodyWeights: [wA] }),
+        /退避できませんでした/
+      );
+    });
+  } finally {
+    failSetItem = null;
+  }
+  assert.equal(memory.get(KEY), workoutsRaw);
+  assert.equal(memory.get(WKEY), '{壊れた体重');
+});
+
+test('バックアップ：これまでの importWorkouts は体重の欄があっても今までどおり（体重は触らない）', async () => {
+  memory.clear();
+  const storage = loadStorage();
+  const r = await storage.importWorkouts({ workouts: [goodA], bodyWeights: [wA] });
+  assert.deepEqual(r, { added: 1, skipped: 0 });
+  assert.equal(memory.get(WKEY), undefined);
 });
 
 (async () => {

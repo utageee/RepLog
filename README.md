@@ -12,8 +12,8 @@
 - 種目を選ぶと、選択中の日付より前の「前回の記録」を表示し、ボタン1つで入力欄にコピー
 - 1日分のトレーニングを保存（ブラウザの localStorage に保存）
 - 保存した履歴を一覧表示・編集・削除（編集は記録画面に読み込んで直し、元の記録を上書き）
-- 記録をJSONファイルにエクスポート（履歴画面に最終バックアップ日を表示。7日以上たつか未バックアップなら注意を表示）
-- JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ）
+- 記録をJSONファイルにエクスポート（体重記録も `bodyWeights` の欄に入る。筋トレ記録の形は以前と同じ。履歴画面に最終バックアップ日を表示。7日以上たつか未バックアップなら注意を表示）
+- JSONファイルから記録を読み込み（今ある記録は消さずに追加。同じ内容の記録はスキップ。体重記録も読み込み、同じ日の体重がすでにある場合は今の値を残す）
 - 保存データが壊れていた場合は元データを別の場所に退避し、履歴画面の警告からテキストファイルとして保存できる（同じ内容は重複して退避しない・自動では削除しない）
 - 一部の記録だけ形式が正しくない場合は、その記録を消さずに残したまま履歴・分析・前回の記録から外し、履歴画面に件数を表示する。注意欄からJSONファイルとして保存でき、エクスポートでは別の欄（`invalidWorkouts`）に入る（読み込み時はこの欄を使わない）
 - 「分析」タブで種目別の成長グラフを表示（最高重量・最大回数〈重量指定可〉・総負荷量）
@@ -33,7 +33,7 @@
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
 
-`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importWorkouts` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
+`app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
 
 ## 個人データについて

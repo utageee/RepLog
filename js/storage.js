@@ -297,6 +297,118 @@
     return null;
   }
 
+  // ---------- インポート（取り込み）の共通処理 ----------
+
+  // チェック済みの筋トレ記録を data に追加する（今ある記録は消さない）。data を書き換えるだけで保存はしない
+  // ・同じIDの記録、または「日付＋種目＋セット」がまったく同じ記録はスキップする
+  function mergeWorkouts(data, incoming) {
+    var usedIds = {};
+    var usedKeys = {};
+    data.workouts.forEach(function (w) {
+      if (!isValidWorkout(w)) {
+        // 壊れた記録はそのまま残す。IDがあれば、新しい記録と同じIDにならないよう予約だけする
+        if (w && typeof w.id === 'string' && w.id) usedIds[w.id] = true;
+        return;
+      }
+      usedIds[w.id] = true;
+      usedKeys[workoutContentKey(w)] = true;
+    });
+
+    var added = 0;
+    var skipped = 0;
+    incoming.forEach(function (w) {
+      var key = workoutContentKey(w);
+      if ((w.id && usedIds[w.id]) || usedKeys[key]) {
+        skipped++;
+        return;
+      }
+      var id = w.id || createId();
+      while (usedIds[id]) id = createId(); // 念のためIDの重複を避ける
+      data.workouts.push({
+        id: id,
+        date: w.date,
+        exercises: w.exercises,
+        createdAt: w.createdAt || new Date().toISOString()
+      });
+      usedIds[id] = true;
+      usedKeys[key] = true;
+      added++;
+    });
+    return { added: added, skipped: skipped };
+  }
+
+  // ファイルの体重記録を全件チェックし、必要な項目だけを取り出す。おかしければエラー（何件目かを入れる）
+  // ・ファイルの中に同じ日付が2件あり、値が違うときはエラー（どちらが正しいか決められないため）
+  // ・まったく同じ値の重複は1件にまとめる
+  function normalizeImportedWeights(list) {
+    var byDate = {};
+    var result = [];
+    list.forEach(function (entry, index) {
+      var label = '体重の' + (index + 1) + '件目';
+      if (!entry || typeof entry !== 'object') throw new Error(label + 'の形式が正しくありません');
+      if (typeof entry.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) {
+        throw new Error(label + 'の日付が正しくありません');
+      }
+      label += '（' + entry.date + '）';
+      var weight;
+      try {
+        weight = checkWeight(entry.weight);
+      } catch (error) {
+        throw new Error(label + '：' + error.message);
+      }
+      if (byDate[entry.date] !== undefined) {
+        if (byDate[entry.date] !== weight) {
+          throw new Error(label + '：同じ日付の体重がファイルの中に複数あり、値が違います');
+        }
+        return;
+      }
+      byDate[entry.date] = weight;
+      result.push({
+        id: typeof entry.id === 'string' && entry.id ? entry.id : null,
+        date: entry.date,
+        weight: weight,
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : null,
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : null
+      });
+    });
+    return result;
+  }
+
+  // チェック済みの体重記録を weightData に追加する（今ある記録は消さない・上書きしない）
+  // ・同じ日付の記録がすでにあり、同じ値 → skipped
+  // ・同じ日付の記録がすでにあり、違う値 → 今の値を残す（conflicts）
+  function mergeWeights(weightData, incoming) {
+    var usedIds = {};
+    weightData.entries.forEach(function (entry) {
+      // 壊れた記録も残す。IDがあれば、新しい記録と同じIDにならないよう予約だけする
+      if (entry && typeof entry.id === 'string' && entry.id) usedIds[entry.id] = true;
+    });
+    var added = 0;
+    var skipped = 0;
+    var conflicts = 0;
+    incoming.forEach(function (w) {
+      var existing = findWeightByDate(weightData.entries, w.date);
+      if (existing) {
+        if (existing.weight === w.weight) skipped++;
+        else conflicts++;
+        return;
+      }
+      var id = w.id || createId();
+      while (usedIds[id]) id = createId();
+      var now = new Date().toISOString();
+      weightData.entries.push({
+        id: id,
+        date: w.date,
+        weight: w.weight,
+        createdAt: w.createdAt || now,
+        updatedAt: w.updatedAt || w.createdAt || now
+      });
+      usedIds[id] = true;
+      added++;
+    });
+    return { added: added, skipped: skipped, conflicts: conflicts };
+  }
+
   var RepLogStorage = {
     /** 保存済みトレーニングを新しい順で全件取得（壊れた記録は含めない） */
     getWorkouts: async function () {
@@ -423,41 +535,53 @@
       var incoming = list.map(normalizeImportedWorkout);
 
       var data = readData();
-      var usedIds = {};
-      var usedKeys = {};
-      data.workouts.forEach(function (w) {
-        if (!isValidWorkout(w)) {
-          // 壊れた記録はそのまま残す。IDがあれば、新しい記録と同じIDにならないよう予約だけする
-          if (w && typeof w.id === 'string' && w.id) usedIds[w.id] = true;
-          return;
-        }
-        usedIds[w.id] = true;
-        usedKeys[workoutContentKey(w)] = true;
-      });
+      var result = mergeWorkouts(data, incoming);
+      if (result.added > 0) writeData(data);
+      return result;
+    },
 
-      var added = 0;
-      var skipped = 0;
-      incoming.forEach(function (w) {
-        var key = workoutContentKey(w);
-        if ((w.id && usedIds[w.id]) || usedKeys[key]) {
-          skipped++;
-          return;
-        }
-        var id = w.id || createId();
-        while (usedIds[id]) id = createId(); // 念のためIDの重複を避ける
-        data.workouts.push({
-          id: id,
-          date: w.date,
-          exercises: w.exercises,
-          createdAt: w.createdAt || new Date().toISOString()
-        });
-        usedIds[id] = true;
-        usedKeys[key] = true;
-        added++;
-      });
+    /**
+     * バックアップファイルから、筋トレ記録と体重記録をまとめて取り込む（今ある記録は消さず、追加だけする）
+     * @param {Object|Array} input ファイルの中身（{ workouts: [...], bodyWeights: [...] }）。
+     *        体重の欄がない昔のファイルや、記録の配列だけでもよい
+     * @returns {{ workouts: {added, skipped}, bodyWeights: {added, skipped, conflicts} }}
+     *
+     * ・筋トレも体重も先に全件チェックし、1件でも正しくなければ何も取り込まずにエラーにする
+     * ・同じ日付の体重がすでにあるとき：同じ値ならスキップ、違う値なら今の値を残す（conflicts に数える）
+     * ・invalidWorkouts / invalidBodyWeights の欄（壊れた記録の控え）は読まない
+     */
+    importBackup: async function (input) {
+      var workoutList = Array.isArray(input) ? input : input && input.workouts;
+      var weightList = Array.isArray(input) ? undefined : input && input.bodyWeights;
+      if (workoutList !== undefined && !Array.isArray(workoutList)) {
+        throw new Error('筋トレ記録の欄の形式が正しくありません');
+      }
+      if (weightList !== undefined && !Array.isArray(weightList)) {
+        throw new Error('体重の欄の形式が正しくありません');
+      }
+      if (!Array.isArray(workoutList) && !Array.isArray(weightList)) {
+        throw new Error('RepLogの記録ファイルではありません');
+      }
+      workoutList = workoutList || [];
+      weightList = weightList || [];
+      if (workoutList.length === 0 && weightList.length === 0) {
+        throw new Error('ファイルに記録がありません');
+      }
 
-      if (added > 0) writeData(data);
-      return { added: added, skipped: skipped };
+      // 先に全件チェック（ここでエラーになれば保存データには一切触らない）
+      var incomingWorkouts = workoutList.map(normalizeImportedWorkout);
+      var incomingWeights = normalizeImportedWeights(weightList);
+
+      // 体重データが壊れていて退避できない場合は、ここでエラーになり筋トレ記録も書き込まない
+      var data = readData();
+      var weightData = readWeightData();
+
+      var workoutResult = mergeWorkouts(data, incomingWorkouts);
+      var weightResult = mergeWeights(weightData, incomingWeights);
+      // 別々の場所に書き込む。もし2つ目で失敗しても、1つ目に「追加」されるだけで既存の記録は消えない
+      if (workoutResult.added > 0) writeData(data);
+      if (weightResult.added > 0) writeWeightData(weightData);
+      return { workouts: workoutResult, bodyWeights: weightResult };
     },
 
     // ---------- 体重記録 ----------
@@ -596,19 +720,27 @@
       return value;
     },
 
-    /** エクスポート用にデータ全体を取得 */
+    /**
+     * エクスポート用にデータ全体を取得
+     * ・workouts（筋トレ記録）の形は以前と同じ。古いアプリでも筋トレ記録はそのまま復元できる
+     * ・bodyWeights（体重記録）は追加の欄。古いアプリは読み飛ばす
+     */
     exportData: async function () {
       var data = readData();
+      var weightData = readWeightData();
       var result = {
         app: 'RepLog',
         version: data.version,
         exportedAt: new Date().toISOString(),
         // 正常な記録。この部分だけでインポート（復元）できる
-        workouts: sortNewestFirst(validOnly(data.workouts))
+        workouts: sortNewestFirst(validOnly(data.workouts)),
+        bodyWeights: sortWeightsNewestFirst(weightData.entries.filter(isValidWeightEntry))
       };
       // 壊れた記録は別の欄に、保存されている形のまま入れる（インポートでは読み飛ばされる）
       var invalid = data.workouts.filter(function (w) { return !isValidWorkout(w); });
       if (invalid.length > 0) result.invalidWorkouts = invalid;
+      var invalidWeights = weightData.entries.filter(function (entry) { return !isValidWeightEntry(entry); });
+      if (invalidWeights.length > 0) result.invalidBodyWeights = invalidWeights;
       return result;
     }
   };

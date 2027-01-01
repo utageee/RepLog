@@ -531,9 +531,16 @@
       await renderBrokenWarning();
       return;
     }
+    // 体重記録の件数（バックアップの注意表示に使う）。読めなくても履歴の表示は続ける
+    var weightCount = 0;
+    try {
+      weightCount = (await storage.getBodyWeights()).length; // 壊れていれば、ここで退避される
+    } catch (error) {
+      console.error(error);
+    }
     await renderBrokenWarning();
     var invalidCount = await renderInvalidWarning();
-    await renderBackupStatus(workouts.length + invalidCount);
+    await renderBackupStatus(workouts.length + invalidCount + weightCount);
 
     emptyHistoryMessage.hidden = workouts.length > 0;
 
@@ -860,21 +867,27 @@
   async function handleExport() {
     try {
       var data = await storage.exportData();
-      var invalidCount = data.invalidWorkouts ? data.invalidWorkouts.length : 0;
-      if (data.workouts.length === 0 && invalidCount === 0) {
+      var invalidCount = (data.invalidWorkouts ? data.invalidWorkouts.length : 0) +
+        (data.invalidBodyWeights ? data.invalidBodyWeights.length : 0);
+      var weightCount = data.bodyWeights.length;
+      if (data.workouts.length === 0 && weightCount === 0 && invalidCount === 0) {
         showToast('エクスポートする記録がありません', true);
         return;
       }
       var json = JSON.stringify(data, null, 2);
       downloadFile('replog-' + todayString() + '.json', json, 'application/json');
+      // 体重記録がないときは、以前と同じ文言にする
+      var what = weightCount > 0
+        ? '筋トレ' + data.workouts.length + '件・体重' + weightCount + '件の記録'
+        : data.workouts.length + '件の記録';
       showToast(
-        data.workouts.length + '件の記録をエクスポートしました' +
+        what + 'をエクスポートしました' +
         (invalidCount ? '（表示できない記録' + invalidCount + '件も別の欄に保存）' : '')
       );
       // バックアップした日時を記録して表示を更新（失敗してもエクスポート自体は完了している）
       try {
         await storage.setLastBackupAt();
-        await renderBackupStatus(data.workouts.length);
+        await renderBackupStatus(data.workouts.length + weightCount + invalidCount);
       } catch (backupError) {
         console.error(backupError);
       }
@@ -882,6 +895,19 @@
       console.error(error);
       showToast('エクスポートに失敗しました', true);
     }
+  }
+
+  // 読み込み結果のお知らせ文を作る
+  // 例：「筋トレ2件・体重5件を追加しました（重複3件はスキップ・同じ日の体重1件は今の値を残しました）」
+  function importResultMessage(result, hasWeights) {
+    var w = result.workouts;
+    var b = result.bodyWeights;
+    var skipped = w.skipped + b.skipped;
+    var notes = [];
+    if (skipped) notes.push('重複' + skipped + '件はスキップ');
+    if (b.conflicts) notes.push('同じ日の体重' + b.conflicts + '件は今の値を残しました');
+    var what = hasWeights ? '筋トレ' + w.added + '件・体重' + b.added + '件' : w.added + '件';
+    return what + 'を追加しました' + (notes.length ? '（' + notes.join('・') + '）' : '');
   }
 
   // JSONファイルを選んで記録を取り込む（今ある記録は消さずに追加）
@@ -898,14 +924,20 @@
       }
       var list = Array.isArray(json) ? json : json && json.workouts;
       var count = Array.isArray(list) ? list.length : 0;
-      if (!confirm(
-        '「' + file.name + '」の記録' + count + '件を読み込みます。\n' +
-        '今ある記録は消えずに、追加されます。\n（同じ内容の記録はスキップします）'
-      )) {
+      var weights = json && !Array.isArray(json) && Array.isArray(json.bodyWeights) ? json.bodyWeights : [];
+      var hasWeights = weights.length > 0;
+      // 体重記録が入っていないファイルなら、以前と同じ文言にする
+      var confirmText = hasWeights
+        ? '「' + file.name + '」の筋トレ記録' + count + '件・体重' + weights.length + '件を読み込みます。\n' +
+          '今ある記録は消えずに、追加されます。\n' +
+          '（同じ内容の記録はスキップします。同じ日の体重がすでにある場合は、今の値を残します）'
+        : '「' + file.name + '」の記録' + count + '件を読み込みます。\n' +
+          '今ある記録は消えずに、追加されます。\n（同じ内容の記録はスキップします）';
+      if (!confirm(confirmText)) {
         return;
       }
-      var result = await storage.importWorkouts(json);
-      showToast(result.added + '件を追加しました' + (result.skipped ? '（重複' + result.skipped + '件はスキップ）' : ''));
+      var result = await storage.importBackup(json);
+      showToast(importResultMessage(result, hasWeights));
       await renderHistory();
     } catch (error) {
       console.error(error);
