@@ -22,6 +22,7 @@
 - 「体重」タブで日付ごとの体重（kg・小数第1位まで）を記録・編集・削除（筋トレ記録とは別に保存）
   - 同じ日付の体重は1件だけ。記録済みの日を選ぶと今の値を表示し、違う値で保存するときは確認してから更新
   - 入力できるのは20.0〜300.0kg。小数第2位以上は丸めずにエラーで知らせる
+  - 体重の推移グラフを「日別」「週平均」で切り替えて表示（週平均は月曜〜日曜の1週間で、記録した日だけで平均。記録のない日や週は0kgとして扱わない）
 
 ## ファイル構成
 
@@ -32,9 +33,11 @@
 | `js/exercise-name.js` | 種目名のルール（空白の違いを無視して同じ種目か判定する） |
 | `js/storage.js` | データ保存の担当（localStorageの読み書き。筋トレ記録は `replog.data.v1`、体重記録は `replog.bodyweight.v1` に別々に保存） |
 | `js/analytics.js` | グラフ用の集計担当（画面や保存には触らない） |
+| `js/weight-analytics.js` | 体重グラフ用の集計担当（日別・週平均。画面や保存には触らない） |
 | `js/app.js` | 画面の担当（入力・表示・ボタン操作） |
 | `tests/storage.test.js` | `storage.js` の自動テスト |
 | `tests/analytics.test.js` | `analytics.js` の自動テスト |
+| `tests/weight-analytics.test.js` | `weight-analytics.js` の自動テスト |
 
 `app.js` は `storage.js` の関数（`getWorkouts` / `getInvalidWorkouts` / `addWorkout` / `updateWorkout` / `deleteWorkout` / `getLatestExerciseRecord` / `importBackup` / `getBodyWeights` / `getInvalidBodyWeights` / `getBodyWeightByDate` / `saveBodyWeight` / `updateBodyWeight` / `deleteBodyWeight` / `getBrokenBackups` / `getLastBackupAt` / `setLastBackupAt` / `exportData`）だけを使います。
 クラウド保存に移行するときは `storage.js` の中身を書き換えます。
@@ -54,6 +57,7 @@ Node.js が入っていれば次のコマンドで保存処理・集計処理を
 ```
 node tests/storage.test.js
 node tests/analytics.test.js
+node tests/weight-analytics.test.js
 ```
 
 ## GitHub Pages で公開

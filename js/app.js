@@ -1172,6 +1172,16 @@
   var bodyWeightInvalidDownloadBtn = document.getElementById('weight-invalid-download-btn');
   var bodyWeightList = document.getElementById('weight-list');
   var emptyBodyWeightMessage = document.getElementById('empty-weight-message');
+  // 体重グラフ
+  var weightAnalytics = window.RepLogWeightAnalytics;
+  var bodyWeightChartButtons = document.querySelectorAll('.segmented-btn[data-weight-chart]');
+  var bodyWeightChartMessage = document.getElementById('weight-chart-message');
+  var bodyWeightChartCard = document.getElementById('weight-chart-card');
+  var bodyWeightChartTitle = document.getElementById('weight-chart-title');
+  var bodyWeightChartCanvas = document.getElementById('weight-chart');
+  var bodyWeightChartNote = document.getElementById('weight-chart-note');
+  var bodyWeightChartMode = 'daily'; // 'daily'（日別）または 'weekly'（週平均）
+  var bodyWeightChart = null;        // 今表示している Chart.js のグラフ
 
   // 一覧の体重を編集中なら、その記録のID。新しく記録しているときは null
   var editingBodyWeightId = null;
@@ -1287,7 +1297,132 @@
       );
     });
 
+    renderBodyWeightChart(entries);
     await updateBodyWeightExistingNote();
+  }
+
+  // ---------- 体重の推移グラフ ----------
+
+  // グラフ用の点を作る（計算は weight-analytics.js が担当）
+  // @returns [{ label: 横軸の文字, title: 詳細表示の見出し, value: 体重, detail: 詳細表示の値 }]
+  function buildBodyWeightPoints(entries, mode) {
+    if (mode === 'weekly') {
+      var weeks = weightAnalytics.buildWeeklyAverages(entries);
+      var weekYears = weeks.map(function (w) { return w.weekStart.slice(0, 4); });
+      var weekWithYear = weekYears.some(function (y) { return y !== weekYears[0]; });
+      return weeks.map(function (w) {
+        return {
+          label: formatDateShort(w.weekStart, weekWithYear) + '〜',
+          title: formatDateJa(w.weekStart) + '〜' + formatDateJa(w.weekEnd),
+          value: w.value,
+          detail: '平均 ' + formatKg(w.value) + '（' + w.days + '日分）'
+        };
+      });
+    }
+    var days = weightAnalytics.buildDailySeries(entries);
+    var years = days.map(function (p) { return p.date.slice(0, 4); });
+    var withYear = years.some(function (y) { return y !== years[0]; });
+    return days.map(function (p) {
+      return {
+        label: formatDateShort(p.date, withYear),
+        title: formatDateJa(p.date),
+        value: p.value,
+        detail: formatKg(p.value)
+      };
+    });
+  }
+
+  function renderBodyWeightChart(entries) {
+    bodyWeightChartButtons.forEach(function (btn) {
+      var active = btn.getAttribute('data-weight-chart') === bodyWeightChartMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    if (bodyWeightChart) {
+      bodyWeightChart.destroy(); // 前のグラフを消してから描き直す
+      bodyWeightChart = null;
+    }
+
+    var points = buildBodyWeightPoints(entries, bodyWeightChartMode);
+    if (points.length === 0) {
+      bodyWeightChartCard.hidden = true;
+      bodyWeightChartMessage.textContent = '体重を記録するとグラフが表示されます';
+      bodyWeightChartMessage.hidden = false;
+      return;
+    }
+    if (typeof window.Chart === 'undefined') {
+      // Chart.js を読み込めなかった（インターネットにつながっていない など）
+      bodyWeightChartCard.hidden = true;
+      bodyWeightChartMessage.textContent = 'グラフを表示できませんでした（インターネットに接続すると表示されます）。体重の記録は下の一覧で確認できます。';
+      bodyWeightChartMessage.hidden = false;
+      return;
+    }
+
+    bodyWeightChartMessage.hidden = true;
+    bodyWeightChartCard.hidden = false;
+    var weekly = bodyWeightChartMode === 'weekly';
+    bodyWeightChartTitle.textContent = weekly ? '週平均の体重（kg）' : '日別の体重（kg）';
+    bodyWeightChartNote.textContent = weekly
+      ? '月曜〜日曜を1週間とし、記録した日だけで平均しています（記録のない日は0kgとして数えません）。\n記録が1日もない週は表示しません。'
+      : '記録した日だけを、古い順に並べています（記録のない日は0kgにせず、飛ばしています）。';
+
+    bodyWeightChart = new window.Chart(bodyWeightChartCanvas, {
+      type: 'line',
+      data: {
+        labels: points.map(function (p) { return p.label; }),
+        datasets: [{
+          label: weekly ? '週平均' : '体重',
+          data: points.map(function (p) { return p.value; }),
+          borderColor: '#111111',
+          backgroundColor: '#111111',
+          borderWidth: 3,
+          // 点が多いときは小さくして線を見やすくする
+          pointRadius: points.length > 60 ? 2 : 5,
+          pointHoverRadius: 8,
+          tension: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false, // 高さは CSS の .chart-box に合わせる
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: function (items) { return points[items[0].dataIndex].title; },
+              label: function (item) { return points[item.dataIndex].detail; }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#444444', font: { size: 12 } } },
+          // 体重は変化が見やすいよう、0からにしない。目盛りは小数第1位までにそろえる
+          y: {
+            beginAtZero: false,
+            grid: { color: '#e9e9e9' },
+            ticks: {
+              color: '#444444',
+              font: { size: 12 },
+              precision: 1,
+              callback: function (value) { return Number(value).toFixed(1); }
+            }
+          }
+        }
+      }
+    });
+  }
+
+  async function handleBodyWeightChartModeClick(event) {
+    bodyWeightChartMode = event.currentTarget.getAttribute('data-weight-chart');
+    var entries = [];
+    try {
+      entries = await storage.getBodyWeights();
+    } catch (error) {
+      console.error(error);
+    }
+    renderBodyWeightChart(entries);
   }
 
   // 「体重を保存」「体重を更新」「変更を保存」ボタン
@@ -1507,6 +1642,9 @@
     bodyWeightCancelEditBtn.addEventListener('click', handleBodyWeightCancelEdit);
     bodyWeightList.addEventListener('click', handleBodyWeightListClick);
     bodyWeightInvalidDownloadBtn.addEventListener('click', handleBodyWeightInvalidDownload);
+    bodyWeightChartButtons.forEach(function (btn) {
+      btn.addEventListener('click', handleBodyWeightChartModeClick);
+    });
 
     // 保存前の入力があるままページを閉じようとしたら確認する
     window.addEventListener('beforeunload', function (event) {

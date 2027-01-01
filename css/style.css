@@ -498,6 +498,11 @@ select.input-large {
   font-weight: 800;
 }
 
+/* 切り替えボタンが2つのとき（体重グラフの「日別／週平均」） */
+.segmented-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .weight-note {
   margin: 0;
   font-size: 14px;
